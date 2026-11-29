@@ -236,7 +236,7 @@ export function healthCheck() {
     for (const g of groups) {
         const on = g.options.filter(o => o.enabled);
         if (on.length > 1) out.push({ level: 'warn', text: `「${g.label} 택1」에 ${on.length}개가 켜져 있어요: ${on.map(o => o.label).join(', ')}. 하나만 남겨 주세요.` });
-        if (on.length === 0 && /언어|시점|문체|사칭/.test(g.label)) out.push({ level: 'warn', text: `「${g.label} 택1」이 하나도 켜져 있지 않아요.` });
+        if (on.length === 0 && /언어|시점|문체|사칭|전개/.test(g.label)) out.push({ level: 'warn', text: `「${g.label} 택1」이 하나도 켜져 있지 않아요.` });
     }
     const byWord = w => optional.find(o => o.name.includes(w));
     const messenger = byWord('메신저');

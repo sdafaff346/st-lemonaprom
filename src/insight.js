@@ -240,7 +240,7 @@ function analysisSystemPrompt(settings, forcedKind = null) {
         '- Use a cause only when the card or lorebook gives one. If the card is silent, leave the cause out: do not add a wound, a soft spot, a hidden decency, or a reason the card does not give. Tags and archetypes on the card are how the character acts, not symptoms to explain.',
         '- Prefer tension: the inner layer should explain or contradict the surface layer, not repeat it.',
         '- Keep the character at the intensity the card writes. Do not soften edges (rudeness, selfishness, cruelty) or add kindness the card does not give.',
-        "- A fan-work character (a character from an existing anime, manga, game, novel, drama...) is the canon character: write the items from canon's version as the card sets it, when you know canon well. The card wins only where it clearly rewrites canon; a short or generic card description (\"kind\", \"cold\") is a summary of canon. Never fill gaps with the genre's stock archetype, and if you do not know canon well, stay with the card.",
+        "- A fan-work character (a character from an existing anime, manga, game, novel, drama...) is the canon character: write the items from canon's version as the card sets it, when you know canon well. The card wins only where it clearly rewrites canon; a short or generic card description (\"kind\", \"cold\") is a summary of canon. Never fill gaps with the genre's stock archetype, and if you do not know canon well, stay with the card. For self_deception, give one only if canon shows them making excuses to themselves; otherwise \"\".",
         '- A <lorebook> holds world-info entries tied to this character. Treat it as part of the card: use it for past events, relationships and world rules that explain the motives. The card wins where the two disagree. Do not summarise the lorebook or copy world facts into the output; use it only to ground the inner logic.',
         '',
         kindSection(forcedKind),
@@ -439,7 +439,7 @@ export function buildInsightPrompt(profile, mvuState, { source = 'card', soft = 
         source === 'chat'
             ? 'A short note for you, the author, on what moves {{char}} as they are now in this story. It sharpens your picture of this one person; the card, the chat, and the rules above still decide everything.'
             : 'A short note for you, the author, on what moves {{char}}, read from the card. It sharpens your picture of this one person; the card, the chat, and the rules above still decide everything.',
-        'It is not a conscience and not a script: none of it is stated, recited, listed, or analysed on the page, and none of it turns into guilt, moral weighing, self-explanation, a recap of their past, or narration about what kind of person they are. It shows only through what {{char}} does and says now, in the voice the style section sets.',
+        'It is not a conscience and not a script: none of it is stated, recited, listed, or analysed on the page, and none of it turns into guilt, moral weighing, self-explanation, a recap of their past, or narration about what kind of person they are. It shows only through what {{char}} does and says now, ' + (fandom ? "in canon's own voice." : 'in the voice the style section sets.'),
         // 🔧 캐해 리셋 (v8.0.5) pulls {{char}} back to the card; "the chat wins" would pull the other way
         reset
             ? 'The character reset is on: what has happened and what has grown stays, but how {{char}} shows it comes back to the card. Use this note for what moves them, never for the drifted manner of recent replies.'
@@ -455,7 +455,8 @@ export function buildInsightPrompt(profile, mvuState, { source = 'card', soft = 
     const lines = [
         l.desire && `- Wants: ${l.desire}`,
         !soft && l.surface && `- Shows others: ${l.surface}`,
-        l.self_deception && `- Tells themselves: ${l.self_deception}`,
+        // 📺 2차봇 (v8.4.3): a pretext is used only if canon shows them making excuses; the preset decides that, not this note
+        !fandom && l.self_deception && `- Tells themselves: ${l.self_deception}`,
         !carbon && l.fear && `- Underneath, rarely touched: ${l.fear}`,
     ].filter(Boolean);
     if (mvuState && lines.length) lines.push(`- Mask right now: ${crackBand(mvuState.가면균열)}.`);

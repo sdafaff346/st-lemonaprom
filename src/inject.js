@@ -71,7 +71,7 @@ export function refreshInjection() {
         if (s.mvu_inject_format) c.setExtensionPrompt(KEYS.format, MVU_OUTPUT_FORMAT, PROMPT_TYPE.IN_CHAT, 0, false, PROMPT_ROLE.system);
     }
     if (s.repeat_enabled && currentCharacter()) {
-        const note = buildBreakerNote(detectRepeats(), getHabits());
+        const note = buildBreakerNote(detectRepeats(), getHabits(), { fandom: detectLemona() && fandomOn() });
         if (note) c.setExtensionPrompt(KEYS.breaker, sub(note), PROMPT_TYPE.IN_CHAT, 1, false, PROMPT_ROLE.system);
     }
     document.dispatchEvent(new CustomEvent('lemona:injected'));

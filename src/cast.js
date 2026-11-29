@@ -143,7 +143,7 @@ export function buildCastPrompt(profile, { source = 'card', soft = false, text, 
         source === 'chat'
             ? 'These notes were updated from the chat so far and describe everyone as they are now.'
             : 'These notes come from the card: the baseline everyone started from.',
-        'A note for you, the author, not a script: nothing here is stated, listed, or analysed on the page. It shows only through what people do and say, in the voice the style section sets.',
+        'A note for you, the author, not a script: nothing here is stated, listed, or analysed on the page. It shows only through what people do and say, ' + (fandom ? "in canon's own voices." : 'in the voice the style section sets.'),
         reset
             ? 'The character reset is on: what has happened stays, but how each person shows it comes back to the card.'
             : 'Where the chat has already changed someone, the chat wins; this is the history underneath.',

@@ -169,7 +169,7 @@ export async function analyzeHabits() {
 
 // ---------------------------------------------------------------- prompt
 
-export function buildBreakerNote(repeats, habits) {
+export function buildBreakerNote(repeats, habits, { fandom = false } = {}) {
     if (!repeats.length && !habits.length) return '';
     const lines = ['[Note for this reply only: recent replies in this chat keep leaning on the items below, and they are retired for now.'];
     let n = 1;
@@ -181,7 +181,8 @@ export function buildBreakerNote(repeats, habits) {
     lines.push(
         'For this reply:',
         '- Find a fresh way for these: different wording, or a different beat. Ordinary words and grammar stay free to use.',
-        '- Keep the voice the style section sets; this note changes what repeats, not how the story sounds.',
+        // 📺 2차봇 (v8.4.3): canon's voice outranks the style section
+        fandom ? "- Keep canon's voice; this note changes what repeats, not how the story sounds." : '- Keep the voice the style section sets; this note changes what repeats, not how the story sounds.',
         '- Do not overcorrect: the story beat behind a habit can still happen, shown in a fresh way, or left out if it does not matter here.',
         '- Never mention or hint that anything is being avoided.]',
     );
