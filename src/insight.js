@@ -432,26 +432,17 @@ function leanText(a, b, lean) {
 export function buildInsightPrompt(profile, mvuState, { source = 'card', soft = false, text, carbon = false, reset = false, fandom = false } = {}) {
     if (isCastKind(profile.kind)) return buildCastPrompt(profile, { source, soft, text, carbon, reset, fandom });
     const l = profile.layers;
-    // A light author-side note: v8.0's realism and 🔍 steps already do the character work, this only
-    // hands them the specifics of this one person. Costs and fears stay out of the page entirely.
+    // v2.0: the preset (👤 realism, 🔍, 🔶, 📺, 🎨) already says how to play a character, and Carbon
+    // over-weighs anything said twice. So this note carries facts only, with one line of framing:
+    // no style, voice, or behaviour instructions of its own.
     const out = [
         '<character_insight for="{{char}}">',
         source === 'chat'
-            ? 'A short note for you, the author, on what moves {{char}} as they are now in this story. It sharpens your picture of this one person; the card, the chat, and the rules above still decide everything.'
-            : 'A short note for you, the author, on what moves {{char}}, read from the card. It sharpens your picture of this one person; the card, the chat, and the rules above still decide everything.',
-        'It is not a conscience and not a script: none of it is stated, recited, listed, or analysed on the page, and none of it turns into guilt, moral weighing, self-explanation, a recap of their past, or narration about what kind of person they are. It shows only through what {{char}} does and says now, ' + (fandom ? "in canon's own voice." : 'in the voice the style section sets.'),
-        // 🔧 캐해 리셋 (v8.0.5) pulls {{char}} back to the card; "the chat wins" would pull the other way
-        reset
-            ? 'The character reset is on: what has happened and what has grown stays, but how {{char}} shows it comes back to the card. Use this note for what moves them, never for the drifted manner of recent replies.'
-            : 'Where the chat has already changed {{char}}, the chat wins; this is the history underneath.',
+            ? 'Reference notes on {{char}}, kept up to date from this chat. Background only; the card, canon, and chat come first.'
+            : 'Reference notes on {{char}}, read from the card. Background only; the card, canon, and chat come first.',
     ];
-    // 🔶 Carbon (v8.0.5) plays traits at full volume and adds no hidden wound or decency the card lacks
-    if (carbon) out.push('These are how {{char}} is, not reasons that explain, soften, or excuse them: play the traits at full volume.');
-    // 📺 2차봇 (v8.1): canon sets who the character is; a short note must not flatten them
-    if (fandom) out.push("{{char}} comes from a canon, and canon sets who they are. Where this note is shorter or plainer than canon, it is a summary of canon, not a replacement: play canon's version at full strength, never the genre's stock one.");
-    if (soft && !reset) out.push('The chat has run long: take how {{char}} acts and talks from the chat itself, and use this only for what they want underneath.');
     const changes = profile.changes ?? [];
-    if (changes.length) out.push('', 'Changed in this story (keep):', ...changes.map(t => `- ${t}`));
+    if (changes.length) out.push('Changed in this story:', ...changes.map(t => `- ${t}`));
     const lines = [
         l.desire && `- Wants: ${l.desire}`,
         !soft && l.surface && `- Shows others: ${l.surface}`,
@@ -465,8 +456,7 @@ export function buildInsightPrompt(profile, mvuState, { source = 'card', soft = 
         lines.push(`- Pulled between "${p.a}" and "${p.b}": ${leanText(p.a, p.b, lean)}.${p.behavior && !soft ? ` When it bites: ${p.behavior}` : ''}`);
     });
     if (!soft) for (const r of profile.relations ?? []) lines.push(`- With ${r.who}: ${r.shows}`);
-    if (lines.length) out.push('', ...lines);
-    out.push('', 'Most replies touch one of these or none; the rest stays offstage until a moment calls for it. People surprise themselves; let them.', '</character_insight>');
+    out.push(...lines, '</character_insight>');
     return out.join('\n');
 }
 

@@ -13,7 +13,7 @@ import { readMvuState } from './mvu.js';
 import { applyCharacterToggles, clearTogglesForCharacter, describeChanges, detectLemona, FLAG_LABELS, healthCheck, inactiveReason, isActive, modelToggleIds, readToggles, recommendationChanges, saveTogglesForCharacter, selectInGroup, setToggles } from './preset.js';
 import { analyzeHabits, detectRepeats, getHabits, setHabits } from './repeat.js';
 
-const VERSION = '1.9.7';
+const VERSION = '2.0.0';
 
 // ================================================================ small building blocks
 
@@ -773,7 +773,7 @@ export async function openBanReport(mesId) {
     const body = scan.issues.length
         ? `<div class="lmc-tags">${summary}</div>
            <ul class="lmc-issues">${rows}</ul>
-           <p class="lmc-hint">기준은 지금 프리셋의 「🚫 금지단어」예요. 소유 표현은 사물 얘기일 수도 있어서 표시만 하고 고치지 않아요.</p>`
+           <p class="lmc-hint">기준은 지금 프리셋의 「🚫 금지단어」와 켜 둔 🌐 언어 · 🇺🇸🇯🇵🇨🇳 클리셰 토글이에요. 뻔한 표현은 한 답에 1개까지 괜찮아요. 소유 표현은 사물 얘기일 수도 있어서 표시만 하고 고치지 않아요.</p>`
         : '<div class="lmc-empty-big"><span class="lmc-slice" aria-hidden="true"></span><p>이 답은 깨끗해요!</p></div>';
     const result = await new Popup(popupFrame('금지어 검사', `#${mesId} 답변`, body, 'lmc-report'), POPUP_TYPE.TEXT, '', {
         wide: true,

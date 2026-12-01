@@ -1220,7 +1220,8 @@ mark.lmc-ban {
     border-bottom: 2px solid rgb(214 84 62 / 75%);
     border-radius: 3px;
 }
-mark.lmc-ban-restrained {
+mark.lmc-ban-restrained,
+mark.lmc-ban-worn {
     background: rgb(242 179 61 / 30%);
     border-bottom-color: rgb(217 154 30 / 80%);
 }
@@ -1279,7 +1280,8 @@ mark.lmc-ban-possessive {
 .lmc-ban-badge-part.lmc-ban-slang b {
     color: #b5543f;
 }
-.lmc-ban-badge-part.lmc-ban-restrained b {
+.lmc-ban-badge-part.lmc-ban-restrained b,
+.lmc-ban-badge-part.lmc-ban-worn b {
     color: #a06f00;
 }
 .lmc-ban-badge-part.lmc-ban-possessive b {

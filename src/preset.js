@@ -141,6 +141,26 @@ export function characterResetOn() {
     return !!p && isEnabled(p.identifier);
 }
 
+/** 🧹 반복 끊기 (the preset's own breaker) is on: the extension's chat-made note would only repeat it. */
+export function presetBreakerOn() {
+    const p = settingsObj()?.prompts?.find(x => /반복\s*끊기/.test(x?.name ?? ''));
+    return !!p && isEnabled(p.identifier);
+}
+
+/** Content of every enabled entry whose name matches `re` (e.g. the 🇺🇸/🇯🇵/🇨🇳 cliché toggles). */
+export function enabledContentByName(re) {
+    const prompts = settingsObj()?.prompts ?? [];
+    return prompts.filter(p => re.test(String(p?.name ?? '')) && isEnabled(p.identifier)).map(p => String(p.content ?? ''));
+}
+
+/** Content of the picked 「🌐 언어 택1」 entry, or '' (used to see which language rules the preset sets). */
+export function languagePromptContent() {
+    if (!detectLemona()) return '';
+    const group = readToggles().groups.find(g => g.label === '언어');
+    const on = group?.options.filter(o => o.enabled) ?? [];
+    return on.length === 1 ? String(promptById(on[0].id)?.content ?? '') : '';
+}
+
 function isEnabled(id) {
     return !!orderList()?.find(e => e.identifier === id)?.enabled;
 }

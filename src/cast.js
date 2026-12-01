@@ -107,10 +107,11 @@ export function splitPresent(cast, kind, text = recentSceneText()) {
 
 // ---------------------------------------------------------------- prompt text
 
+// v2.0: labels only. How a cast behaves is the preset's job (👥 다인봇, 👤 CAST), not this note's.
 const HEAD = {
-    multi: "This card plays a group of characters. Each has their own inner logic below. Keep their wants and voices distinct so they never blend into one temperament; let them disagree, misread each other and pursue their own aims in the same scene.",
-    sim: "{{char}} runs a simulated world with many people in it. Below are notes on how that world treats people and on its recurring characters. Every person on screen, named here or not, wants something of their own and acts on it.",
-    rpg: "{{char}} runs a game-like world. Below are notes on how that world works and on its recurring characters. NPCs act on their own wants: they help, refuse, bargain or turn on {{user}} for their own reasons, and remember what {{user}} actually did.",
+    multi: 'This card plays a group of characters.',
+    sim: '{{char}} runs a simulated world with many people in it.',
+    rpg: '{{char}} runs a game-like world.',
 };
 
 function leanWord(a, b, lean) {
@@ -141,24 +142,17 @@ export function buildCastPrompt(profile, { source = 'card', soft = false, text, 
         `<${tag}>`,
         HEAD[kind],
         source === 'chat'
-            ? 'These notes were updated from the chat so far and describe everyone as they are now.'
-            : 'These notes come from the card: the baseline everyone started from.',
-        'A note for you, the author, not a script: nothing here is stated, listed, or analysed on the page. It shows only through what people do and say, ' + (fandom ? "in canon's own voices." : 'in the voice the style section sets.'),
-        reset
-            ? 'The character reset is on: what has happened stays, but how each person shows it comes back to the card.'
-            : 'Where the chat has already changed someone, the chat wins; this is the history underneath.',
-        ...(carbon ? ['These are how people are, not reasons that explain, soften, or excuse them.'] : []),
-        ...(fandom ? ["They come from a canon, and canon sets who they are; where these notes are plainer than canon, play canon's version."] : []),
+            ? 'Reference notes, kept up to date from this chat. Background only; the card, canon, and chat come first.'
+            : 'Reference notes, read from the card. Background only; the card, canon, and chat come first.',
     ];
-    if (soft && !reset) out.push('This chat has run long and the notes may be out of date: use them only for what people want and fear, and take how they act and talk from the chat itself.');
     const changes = profile.changes ?? [];
-    if (changes.length) out.push('', '[How things have changed in this story] Earned through the chat; keep them:', ...changes.map(t => `- ${t}`));
+    if (changes.length) out.push('', '[Changed in this story]', ...changes.map(t => `- ${t}`));
     if (kind !== 'multi') {
         const w = profile.world ?? {};
         const worldLines = [w.stance && `- How the world treats people: ${w.stance}`, w.npc_rule && `- People not listed here: ${w.npc_rule}`].filter(Boolean);
         if (worldLines.length) out.push('', '[World]', ...worldLines);
         if (profile.pairs?.length) {
-            out.push('', '[Tensions in the world] Values or sides that pull against each other; the lean is where things stand now.');
+            out.push('', '[Tensions in the world]');
             profile.pairs.forEach((p, i) => {
                 out.push(`${i + 1}. "${p.a}" vs "${p.b}" — ${leanWord(p.a, p.b, p.lean)} (${p.lean}/100 toward "${p.a}").`);
                 if (p.behavior && !soft) out.push(`   Shows as: ${p.behavior}`);
@@ -169,9 +163,9 @@ export function buildCastPrompt(profile, { source = 'card', soft = false, text, 
     if (cast.length) {
         const { present, absent } = splitPresent(cast, kind, text);
         if (present.length) out.push('', kind === 'multi' ? '[The group] Only the parts this scene touches:' : '[People in this scene]', ...present.map(m => memberLine(m, soft)));
-        if (absent.length) out.push('', `[Not in this scene] ${absent.map(m => m.name).join(', ')}. Bring them in only if the story does; if it does, keep them as written before.`);
+        if (absent.length) out.push('', `[Not in this scene] ${absent.map(m => m.name).join(', ')}`);
     }
-    out.push('', 'Most replies touch little of this; the rest stays offstage until a moment calls for it. People surprise themselves; let them.', `</${tag.split(' ')[0]}>`);
+    out.push(`</${tag.split(' ')[0]}>`);
     return out.join('\n');
 }
 

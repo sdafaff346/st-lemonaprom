@@ -4,7 +4,7 @@
 import { ctx, currentCharacter, getSettings, PROMPT_ROLE, PROMPT_TYPE, safeSub, state } from './core.js';
 import { activeProfile as pickProfile, buildInsightPrompt, isLongChatOnCard, thinkLineFor } from './insight.js';
 import { buildMvuRulesPrompt, mvuActive, MVU_OUTPUT_FORMAT, readMvuState } from './mvu.js';
-import { characterResetOn, detectLemona, fandomOn, isActive, modelToggles } from './preset.js';
+import { characterResetOn, detectLemona, fandomOn, isActive, modelToggles, presetBreakerOn } from './preset.js';
 import { buildBreakerNote, detectRepeats, getHabits } from './repeat.js';
 
 const KEYS = Object.freeze({
@@ -70,8 +70,9 @@ export function refreshInjection() {
         c.setExtensionPrompt(KEYS.rules, sub(buildMvuRulesPrompt(profile, s)), PROMPT_TYPE.IN_CHAT, 0, false, PROMPT_ROLE.system);
         if (s.mvu_inject_format) c.setExtensionPrompt(KEYS.format, MVU_OUTPUT_FORMAT, PROMPT_TYPE.IN_CHAT, 0, false, PROMPT_ROLE.system);
     }
-    if (s.repeat_enabled && currentCharacter()) {
-        const note = buildBreakerNote(detectRepeats(), getHabits(), { fandom: detectLemona() && fandomOn() });
+    // The preset's own 🧹 반복 끊기 is on: two breaker notes would stack the same instruction
+    if (s.repeat_enabled && currentCharacter() && !(detectLemona() && presetBreakerOn())) {
+        const note = buildBreakerNote(detectRepeats(), getHabits());
         if (note) c.setExtensionPrompt(KEYS.breaker, sub(note), PROMPT_TYPE.IN_CHAT, 1, false, PROMPT_ROLE.system);
     }
     document.dispatchEvent(new CustomEvent('lemona:injected'));

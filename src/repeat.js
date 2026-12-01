@@ -169,22 +169,17 @@ export async function analyzeHabits() {
 
 // ---------------------------------------------------------------- prompt
 
-export function buildBreakerNote(repeats, habits, { fandom = false } = {}) {
+export function buildBreakerNote(repeats, habits) {
     if (!repeats.length && !habits.length) return '';
-    const lines = ['[Note for this reply only: recent replies in this chat keep leaning on the items below, and they are retired for now.'];
+    // v2.0: a list and one line. Voice, overcorrection and the rest are already the preset's rules
+    // (🎲, 🚫, 🧹), and Carbon over-weighs whatever is said twice.
+    const lines = ['[This reply only: recent replies keep reusing these. Use other wording or another beat for them, and never mention this.'];
     let n = 1;
     for (const h of habits) lines.push(`${n++}. ${h.habit}${h.example ? ` (e.g. "${h.example}")` : ''}`);
     const phrases = repeats.filter(r => r.kind === 'phrase').map(r => `"${r.phrase}"`);
-    if (phrases.length) lines.push(`${n++}. These exact wordings: ${phrases.join(', ')}.`);
+    if (phrases.length) lines.push(`${n++}. Wordings: ${phrases.join(', ')}`);
     const opening = repeats.find(r => r.kind === 'opening');
-    if (opening) lines.push(`${n++}. Opening the reply the same way as before (e.g. "${opening.phrase}").`);
-    lines.push(
-        'For this reply:',
-        '- Find a fresh way for these: different wording, or a different beat. Ordinary words and grammar stay free to use.',
-        // 📺 2차봇 (v8.4.3): canon's voice outranks the style section
-        fandom ? "- Keep canon's voice; this note changes what repeats, not how the story sounds." : '- Keep the voice the style section sets; this note changes what repeats, not how the story sounds.',
-        '- Do not overcorrect: the story beat behind a habit can still happen, shown in a fresh way, or left out if it does not matter here.',
-        '- Never mention or hint that anything is being avoided.]',
-    );
+    if (opening) lines.push(`${n++}. The same opening as before (e.g. "${opening.phrase}")`);
+    lines[lines.length - 1] += ']';
     return lines.join('\n');
 }

@@ -65,7 +65,7 @@ export const defaultSettings = Object.freeze({
     bans_auto_fix: false,
 
     // repetition
-    repeat_enabled: true,
+    repeat_enabled: false, // v2.0: opt-in; it adds a note to the prompt, and the preset has its own 🧹
     repeat_window: 6,
     repeat_min_count: 3,
     repeat_max_items: 5,
@@ -99,6 +99,12 @@ export function getSettings() {
     if (!s._migrated_190) {
         s.insight_think_line = false;
         s._migrated_190 = true;
+    }
+    // v2.0: the extension stays a side tool. The chat-made breaker note is the one thing that wrote into
+    // every prompt on its own, so it starts off once; turning it back on is one click.
+    if (!s._migrated_200) {
+        s.repeat_enabled = false;
+        s._migrated_200 = true;
     }
     return s;
 }

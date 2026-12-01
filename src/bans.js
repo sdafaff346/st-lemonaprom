@@ -3,9 +3,23 @@
 import { sideGenerate } from './api.js';
 import { ctx, esc, extractJson, getSettings, guarded, isInFlight, LOG, maskNonStory, toast } from './core.js';
 import { DEFAULT_BAN_TEXT } from './bans-default.js';
-import { isActive, presetLanguage, presetPromptContent } from './preset.js';
+import { enabledContentByName, isActive, languagePromptContent, presetLanguage, presetPromptContent } from './preset.js';
+import {
+    EN_COLD_RE,
+    EN_HINGE_RE,
+    JA_CONTRAST_RE,
+    KO_FALSE_FRIENDS,
+    ZH_CONTRAST_RE,
+    koHearsayHits,
+    koPredicateAnchors,
+    koSpacingRegex,
+    matchesAnchor,
+    toSimplified,
+    wornPatterns,
+} from './lang.js';
 
-const PARTICLES = ['으로', '이나', '이랑', '처럼', '에게', '한테', '까지', '부터', '은', '는', '이', '가', '을', '를', '도', '만', '의', '에', '과', '와', '로', '나', '랑'];
+// Josa, longest first so 에서 is tried before 에 (used to compare a token with a standalone banned word)
+const PARTICLES = ['으로서', '으로써', '이라도', '에게서', '한테서', '께서', '에서', '으로', '이나', '이랑', '처럼', '에게', '한테', '까지', '부터', '보다', '마저', '조차', '이며', '이고', '은', '는', '이', '가', '을', '를', '도', '만', '의', '에', '과', '와', '로', '나', '랑', '야', '아'];
 const EXACT_ONLY = new Set(['이기', '몰루']); // would collide with ordinary words when particles are stripped
 const TOKEN_RE = /[\p{L}\p{N}]+/gu;
 const RESTRAINED_CONT = /^(?:$|[하한히함해했스적이은는을를의에도만과와로으되된롭게])/;
@@ -62,7 +76,8 @@ export function stemOf(word) {
  */
 export function parseBanList(text) {
     const lines = String(text ?? '').split('\n').map(l => l.trim());
-    const res = { roots: [], exact: [], slang: [], possessive: [], restrained: [], notes: {}, raw: String(text ?? '') };
+    const res = { roots: [], anchors: [], exact: [], slang: [], possessive: [], restrained: [], notes: {}, raw: String(text ?? '') };
+    const rootWords = [];
     const absRoots = [];
     const absExact = [];
     let inRestrained = false;
@@ -103,6 +118,7 @@ export function parseBanList(text) {
         if (/^A\./.test(l)) {
             const tail = afterColon(l);
             const listLine = tail.includes(',') ? tail : lines.slice(i + 1).find(x => x.includes(','));
+            rootWords.push(...splitList(listLine));
             res.roots = [...new Set(splitList(listLine).map(stemOf))];
         } else if (/^B\./.test(l)) res.exact = splitList(afterColon(l));
         else if (/^C\./.test(l)) res.slang = splitList(afterColon(l));
@@ -114,6 +130,13 @@ export function parseBanList(text) {
     }
     // A root that another root already covers (서늘 ⊃ 서늘하) adds nothing; 서느렇다 still adds 서느렇
     for (const r of absRoots) if (r && !res.roots.some(x => r.startsWith(x))) res.roots.push(r);
+    // v2.0: predicate forms (찢어발긴, 옭아맸) also catch their other conjugations (찢어발겼다, 옭아매고)
+    for (const w of rootWords) {
+        for (const a of koPredicateAnchors(w)) {
+            if (res.roots.some(r => a.prefix.startsWith(r))) continue; // a plain root already covers it
+            if (!res.anchors.some(x => x.prefix === a.prefix && x.onset === a.onset)) res.anchors.push({ ...a, word: w });
+        }
+    }
     for (const [w, note] of absExact) {
         if (!res.exact.includes(w)) res.exact.push(w);
         res.notes[w] = note;
@@ -121,11 +144,59 @@ export function parseBanList(text) {
     return res;
 }
 
-let cache = { text: null, rules: null };
+/** 'ko' | 'ja' | 'zh' | 'en' | '' from the preset's 🌐 언어 택1 label. */
+export function langCode(label) {
+    const l = String(label ?? '');
+    if (/한국|korean/i.test(l)) return 'ko';
+    if (/日本|japan/i.test(l)) return 'ja';
+    if (/中文|chinese/i.test(l)) return 'zh';
+    if (/english/i.test(l)) return 'en';
+    return '';
+}
+
+// 🇺🇸 / 🇯🇵 / 🇨🇳 cliché toggles: which language's worn list is switched on
+const WORN_TOGGLES = [
+    ['en', /🇺🇸.*클리셰|영챗\s*클리셰/],
+    ['ja', /🇯🇵.*클리셰|일챗\s*클리셰/],
+    ['zh', /🇨🇳.*클리셰|중챗\s*클리셰/],
+];
+
+/**
+ * What the active preset asks for beyond the 🚫 list, read live so the checker follows the preset:
+ * the reply language, the cliché toggles that are on, and language rules (hearsay, "Wait." hinges).
+ */
+function presetContext() {
+    try {
+        const lang = langCode(presetLanguage());
+        const worn = WORN_TOGGLES.filter(([, re]) => enabledContentByName(re).length).map(([code]) => code);
+        const langText = languagePromptContent();
+        return {
+            lang,
+            worn,
+            hearsay: lang === 'ko' && /hearsay|-단다|전언/i.test(langText),
+            enHinge: lang === 'en' && /double take|"Wait\."/i.test(langText),
+        };
+    } catch {
+        return { lang: '', worn: [], hearsay: false, enHinge: false };
+    }
+}
+
+let cache = { key: null, rules: null };
 export function getRules() {
     const live = presetPromptContent('lm_bans', '금지단어');
     const text = live && /BANNED WORDS/i.test(live) ? live : DEFAULT_BAN_TEXT;
-    if (cache.text !== text) cache = { text, rules: parseBanList(text) };
+    const pc = presetContext();
+    const key = `${text}\u0000${JSON.stringify(pc)}`;
+    if (cache.key !== key) {
+        const rules = parseBanList(text);
+        rules.lang = pc.lang;
+        rules.hearsay = pc.hearsay;
+        rules.enHinge = pc.enHinge;
+        // 서늘 in English (cool/chill for a voice or a look) — the ABSOLUTE ban names its translations
+        rules.enCold = /cool,\s*chill/i.test(text);
+        rules.worn = pc.worn.flatMap(code => wornPatterns(code).map(p => ({ ...p, lang: code })));
+        cache = { key, rules };
+    }
     return cache.rules;
 }
 
@@ -188,16 +259,33 @@ function possessiveHits(text, list) {
     return out;
 }
 
+function nextWordAfter(text, end) {
+    return text.slice(end).match(/^\s*([\p{L}\p{N}]*)/u)?.[1] ?? '';
+}
+
+/** A token that starts with a banned root but is a different word (적의 수장, 가중치, 고조부). */
+function falseFriend(root, tok, next) {
+    const f = KO_FALSE_FRIENDS[root];
+    return !!f && f(tok, next);
+}
+
 export function findWords(text, rules = getRules()) {
     const hits = [];
     const lower = text.toLowerCase();
+    const anchors = rules.anchors ?? [];
     // token-based: roots, restrained (prefix at token start), slang (whole token)
     for (const m of text.matchAll(TOKEN_RE)) {
         const tok = m[0];
         const at = m.index;
-        const root = rules.roots.find(r => tok.startsWith(r));
+        const next = () => nextWordAfter(text, at + tok.length);
+        const root = rules.roots.find(r => tok.startsWith(r) && !falseFriend(r, tok, next()));
         if (root) {
             hits.push({ type: 'root', word: root, index: at, length: tok.length });
+            continue;
+        }
+        const anchor = anchors.find(a => matchesAnchor(tok, a));
+        if (anchor) {
+            hits.push({ type: 'root', word: anchor.word, index: at, length: tok.length });
             continue;
         }
         const slang = rules.slang.find(w => /^[\p{L}\p{N}]+$/u.test(w) && (tok === w || (!EXACT_ONLY.has(w) && stripParticle(tok) === w)));
@@ -206,7 +294,7 @@ export function findWords(text, rules = getRules()) {
             continue;
         }
         // restrained words are ordinary vocabulary, so the stem must be followed by an ending, not another noun (고등 ≠ 고등학교)
-        const res = rules.restrained.find(r => tok.startsWith(r) && (r.length >= 2 ? RESTRAINED_CONT.test(tok.slice(r.length)) : tok === r || stripParticle(tok) === r));
+        const res = rules.restrained.find(r => tok.startsWith(r) && !falseFriend(r, tok, next()) && (r.length >= 2 ? RESTRAINED_CONT.test(tok.slice(r.length)) : tok === r || stripParticle(tok) === r));
         if (res) hits.push({ type: 'restrained', word: res, index: at, length: tok.length });
     }
     // substring-based: exact phrases, multi-word / symbol slang and possessives
@@ -221,8 +309,26 @@ export function findWords(text, rules = getRules()) {
             }
         }
     };
-    substr(rules.exact, 'exact', () => true);
+    // Hangul phrases tolerate any spacing (눈곱 만큼도) and must start a word (녹음성이 ≠ 음성이)
+    const free = (i, len) => !hits.some(h => i < h.index + h.length && h.index < i + len);
+    for (const w of rules.exact) {
+        if (!/^[가-힣\s]+$/.test(w)) continue;
+        for (const m of text.matchAll(koSpacingRegex(w))) if (free(m.index, m[0].length)) hits.push({ type: 'exact', word: w, index: m.index, length: m[0].length });
+    }
+    substr(rules.exact, 'exact', w => !/^[가-힣\s]+$/.test(w));
     substr(rules.slang, 'slang', w => !/^[\p{L}\p{N}]+$/u.test(w));
+    // 서늘 rendered in English: cool / chill for a voice, a look, a mood
+    if (rules.enCold && /[A-Za-z]/.test(text)) {
+        for (const m of text.matchAll(EN_COLD_RE)) if (free(m.index, m[0].length)) hits.push({ type: 'exact', word: '서늘 → cool/chill', index: m.index, length: m[0].length });
+    }
+    // Worn wordings from the 🇺🇸 / 🇯🇵 / 🇨🇳 cliché toggles that are on
+    if (rules.worn?.length) {
+        const simp = rules.worn.some(p => p.lang === 'zh') ? toSimplified(text) : text;
+        for (const p of rules.worn) {
+            const hay = p.lang === 'zh' ? simp : text;
+            for (const m of hay.matchAll(p.re)) if (free(m.index, m[0].length)) hits.push({ type: 'worn', word: p.word, index: m.index, length: m[0].length });
+        }
+    }
     for (const h of possessiveHits(text, rules.possessive)) {
         if (!hits.some(x => h.index < x.index + x.length && x.index < h.index + h.length)) hits.push(h);
     }
@@ -232,7 +338,7 @@ export function findWords(text, rules = getRules()) {
 /** Sentence ranges over a (masked) text: [{start, end}] */
 export function sentenceRanges(text) {
     const out = [];
-    const re = /[^\n.!?…。]+(?:[.!?…。]+["'”’」』)\]]*)?/g;
+    const re = /[^\n.!?…。！？]+(?:[.!?…。！？]+["'”’」』)\]]*)?/g;
     for (const m of text.matchAll(re)) {
         const raw = m[0];
         const lead = raw.length - raw.trimStart().length;
@@ -263,8 +369,19 @@ export function scanReply(mes, prevMes = '') {
 
     const prevWords = prevMes ? findWords(maskNonStory(prevMes), rules) : [];
     const prevRestrained = new Set(prevWords.filter(h => h.type === 'restrained').map(h => h.word));
+    const prevWorn = new Set(prevWords.filter(h => h.type === 'worn').map(h => h.word));
     const seenRestrained = new Set();
+    const seenWorn = new Set();
     for (const h of words) {
+        // 🇺🇸/🇯🇵/🇨🇳 cliché toggles: one worn wording per reply, never the same one in consecutive replies
+        if (h.type === 'worn') {
+            const over = seenWorn.size >= 1 && !seenWorn.has(h.word);
+            const repeat = seenWorn.has(h.word);
+            const consecutive = prevWorn.has(h.word);
+            seenWorn.add(h.word);
+            if (!(over || repeat || consecutive)) continue;
+            h.note = consecutive ? '직전 답변에도 씀' : '한 답변에 1개까지';
+        }
         if (h.type === 'restrained') {
             const over = seenRestrained.size >= 1 && !seenRestrained.has(h.word);
             const repeat = seenRestrained.has(h.word);
@@ -295,8 +412,14 @@ export function scanReply(mes, prevMes = '') {
         }
         negRun = [];
     };
+    const narration = maskDialogue(masked);
     for (const r of sentences) {
         const s = masked.slice(r.start, r.end);
+        const said = narration.slice(r.start, r.end);
+        if (ZH_CONTRAST_RE.test(toSimplified(s))) issues.push({ type: 'structure', word: '不是A而是B', note: '교정 대비 구조', index: r.start, length: r.end - r.start, text: mes.slice(r.start, r.end) });
+        if (JA_CONTRAST_RE.test(s)) issues.push({ type: 'structure', word: 'AではなくB', note: '교정 대비 구조', index: r.start, length: r.end - r.start, text: mes.slice(r.start, r.end) });
+        // v8.3+ English toggle: the narration never stages a double take ("Wait." "Hold on.")
+        if (rules.enHinge && EN_HINGE_RE.test(said.trim()) && said.trim() === s.trim()) issues.push({ type: 'structure', word: 'Wait.', note: '서술 속 되묻기 (대사는 괜찮아요)', index: r.start, length: r.end - r.start, text: mes.slice(r.start, r.end) });
         if (CONTRAST_RE.test(s)) issues.push({ type: 'structure', word: 'A가 아니라 B', note: '교정 대비 구조', index: r.start, length: r.end - r.start, text: mes.slice(r.start, r.end) });
         if (NOT_BUT_RE.test(s)) issues.push({ type: 'structure', word: 'not A but B', note: '교정 대비 구조', index: r.start, length: r.end - r.start, text: mes.slice(r.start, r.end) });
         // "He did not A. He did not B. He C." — the ban list names this shape explicitly
@@ -306,6 +429,14 @@ export function scanReply(mes, prevMes = '') {
             negRun.push({ start: r.start, end: r.end, opener });
         } else {
             flushNegRun();
+    // v8.6 🌐 한국어: no hearsay endings in the narration (-단다, -댄다, -란다…); dialogue may use them
+    if (rules.hearsay) {
+        for (const h of koHearsayHits(narration)) {
+            if (issues.some(i => i.type === 'structure' && h.index >= i.index && h.index < i.index + i.length && i.word === '전언체')) continue;
+            const r = sentences.find(x => h.index >= x.start && h.index < x.end) ?? { start: h.index, end: h.index + h.length };
+            issues.push({ type: 'structure', word: '전언체', note: `서술 속 ${h.word} (대사는 괜찮아요)`, index: r.start, length: r.end - r.start, text: mes.slice(r.start, r.end) });
+        }
+    }
         }
         if (EXCLAIM_RE.test(s)) {
             exclaims.push(r);
@@ -329,8 +460,19 @@ export const TYPE_LABEL = {
     slang: '비속어',
     possessive: '소유 표현',
     restrained: '제한어',
+    worn: '뻔한 표현',
     structure: '구조',
 };
+
+/** Blanks quoted dialogue ("…", “…”, 「…」, 『…』) so narration-only rules skip it; keeps every index. */
+export function maskDialogue(text) {
+    const blank = m => m.replace(/[^\n]/g, ' ');
+    return String(text ?? '')
+        .replace(/"[^"\n]*"/g, blank)
+        .replace(/“[^”\n]*”/g, blank)
+        .replace(/「[^」]*」/g, blank)
+        .replace(/『[^』]*』/g, blank);
+}
 
 /** Issues the fixer should rewrite (possessive hits are often about objects, so they are only shown). */
 export function fixableIssues(issues) {
