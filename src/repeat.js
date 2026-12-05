@@ -28,11 +28,11 @@ function normalizeToken(tok) {
 }
 
 function tokensOf(text) {
-    return [...maskNonStory(text).matchAll(/[\p{L}\p{N}]+/gu)].map(m => ({ raw: m[0], norm: normalizeToken(m[0]) }));
+    return [...maskNonStory(text, { blocks: true }).matchAll(/[\p{L}\p{N}]+/gu)].map(m => ({ raw: m[0], norm: normalizeToken(m[0]) }));
 }
 
 function firstSentence(text) {
-    const s = maskNonStory(text).trim().split(/(?<=[.!?…。])\s|\n/)[0] ?? '';
+    const s = maskNonStory(text, { blocks: true }).trim().split(/(?<=[.!?…。])\s|\n/)[0] ?? '';
     return s.trim();
 }
 
@@ -144,7 +144,7 @@ export async function analyzeHabits() {
             toast('info', 'AI 답변이 3개 이상 쌓이면 분석할 수 있어요.');
             return [];
         }
-        const body = replies.map((r, i) => `<reply n="${i + 1}">\n${maskNonStory(r.text).trim().slice(0, 3000)}\n</reply>`).join('\n\n');
+        const body = replies.map((r, i) => `<reply n="${i + 1}">\n${maskNonStory(r.text, { blocks: true }).trim().slice(0, 3000)}\n</reply>`).join('\n\n');
         const pending = toast('info', '최근 답변의 버릇을 찾는 중…', '레모나', { timeOut: 0, extendedTimeOut: 0 });
         const where = chatIdentity();
         try {

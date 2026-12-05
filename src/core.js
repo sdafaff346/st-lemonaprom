@@ -310,14 +310,39 @@ export function saveMeta() {
  * Blanks out non-story parts of a reply (thinking, MVU blocks, code, HTML tags, status line)
  * with spaces of equal length, so offsets still match the original text.
  */
-export function maskNonStory(text) {
+export function maskNonStory(text, { blocks = false } = {}) {
     const blank = m => m.replace(/[^\n]/g, ' ');
-    return String(text ?? '')
+    let out = String(text ?? '')
         .replace(/<(think|thinking|thinkingProcess|UpdateVariable|StatusPlaceHolderImpl|status_current_variables?)\b[^>]*>[\s\S]*?<\/\1>/gi, blank)
         .replace(/<UpdateVariable>[\s\S]*$/i, blank) // unterminated block at the end
-        .replace(/```[\s\S]*?```/g, blank)
+        .replace(/```[\s\S]*?```/g, blank);
+    if (blocks) out = maskHtmlBlocks(out, blank).replace(/^[ \t]*\|.*\|[ \t]*$/gm, blank); // + markdown table rows
+    return out
         .replace(/<[^>\n]{1,200}>/g, blank)
         .replace(/^\s*\[[^\]\n]*(?:년|월|°C|AM|PM|오전|오후)[^\]\n]*\]\s*$/gm, blank); // Lemona status line
+}
+
+/**
+ * Blanks block-level HTML (an external status window or choice panel) together with its text.
+ * A block holding most (over 80%) of the reply's text is the story's own styling and stays.
+ */
+function maskHtmlBlocks(text, blank) {
+    const solid = s => s.replace(/<[^>]*>/g, '').replace(/\s/g, '').length;
+    const total = solid(text);
+    const re = /<(\/?)(div|details|table|section|aside|style)\b[^>]*>/gi;
+    const open = [];
+    let out = text, m;
+    while ((m = re.exec(text))) {
+        const tag = m[2].toLowerCase();
+        if (!m[1]) { open.push({ tag, at: m.index }); continue; }
+        const i = open.map(o => o.tag).lastIndexOf(tag);
+        if (i === -1) continue;
+        const { at } = open[i];
+        open.length = i;
+        const block = text.slice(at, re.lastIndex);
+        if (tag === 'style' || solid(block) * 5 <= total * 4) out = out.slice(0, at) + blank(block) + out.slice(re.lastIndex);
+    }
+    return out;
 }
 
 /** Assistant messages (newest last) that are real character replies. */
