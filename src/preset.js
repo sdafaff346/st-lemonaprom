@@ -260,7 +260,9 @@ export function healthCheck() {
     }
     const byWord = w => optional.find(o => o.name.includes(w));
     const messenger = byWord('메신저');
-    const status = byWord('상태창');
+    // v8.7+ makes 상태창 a 「🗓️ 상태창 택1」 group (맨 위 / 맨 아래); older presets had a single toggle
+    const statusGroup = groups.find(g => g.label === '상태창');
+    const status = statusGroup ? { enabled: statusGroup.options.some(o => o.enabled) } : byWord('상태창');
     if (characterResetOn()) out.push({ level: 'info', text: '🔧 캐해 리셋이 켜져 있어요. 캐릭터가 돌아오면 다시 꺼 주세요. 켜 둔 동안 캐해 메모는 "채팅이 우선" 대신 카드 쪽으로 맞춰 넣어요.' });
     if (messenger?.enabled && status?.enabled) out.push({ level: 'warn', text: '메신저 모드와 상태창이 같이 켜져 있어요. 메신저 모드에서는 상태창을 꺼 주세요.' });
 
