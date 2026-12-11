@@ -1,5 +1,6 @@
 // Keeps Lemona's toggles in line when something outside the extension changes them:
-//  - the connected model changes → only 🔷 Argon / 🔶 Carbon and the reasoning effort follow it
+//  - the connected model changes → only the model toggles (🔷 Argon / 🔶 Carbon / 🟣 Neon / ⚪ Hydrogen)
+//    and the reasoning effort follow it
 //  - the SAME preset is loaded again (a SillyTavern connection profile does this) → the toggles on
 //    screen are kept instead of falling back to the preset file, so a profile switch changes nothing
 //    but the model toggles
@@ -9,10 +10,10 @@
 // settled once things have been quiet for a moment, and checked once more right before sending.
 
 import { ctx, currentCharacter, getSettings, LOG, toast } from './core.js';
-import { applyTogglesForChat, currentModelName, currentReasoning, detectLemona, isActive, modelFamily, modelToggleChanges, modelToggles, reasoningFor, resetForNewPreset, setReasoning, setToggles } from './preset.js';
+import { applyTogglesForChat, currentModelName, currentReasoning, detectLemona, isActive, MODEL_FAMILIES, MODEL_LABEL, MODEL_NAME, modelFamily, modelToggleChanges, modelToggles, reasoningFor, resetForNewPreset, setReasoning, setToggles } from './preset.js';
 
 const SETTLE_MS = 600;
-const FAMILY_LABEL = { argon: 'Gemini 4 Argon', carbon: 'Gemini 4 Carbon' };
+
 
 let lastSignature = null; // preset + model the model toggles were last matched to
 let timer = null;
@@ -29,19 +30,18 @@ function signature() {
 }
 
 function describe(model, changes, reasoning) {
-    const { argon, carbon } = modelToggles();
-    const on = id => changes[id] === true;
+    const mt = modelToggles();
     const family = modelFamily(model);
-    const parts = [];
-    if (carbon && carbon.id in changes) parts.push(`🔶 Carbon 호환 ${on(carbon.id) ? '켬' : '끔'}`);
-    if (argon && argon.id in changes) parts.push(`🔷 Argon 호환 ${on(argon.id) ? '켬' : '끔'}`);
+    // What was switched on first, then what was switched off
+    const moved = MODEL_FAMILIES.filter(f => mt[f] && mt[f].id in changes).sort((a, b) => Number(changes[mt[b].id]) - Number(changes[mt[a].id]));
+    const parts = moved.map(f => `${MODEL_LABEL[f]} 호환 ${changes[mt[f].id] ? '켬' : '끔'}`);
     if (reasoning) parts.push(`추론 강도 ${reasoning}`);
-    const who = FAMILY_LABEL[family] ?? model;
+    const who = MODEL_NAME[family] ? `Gemini 4 ${MODEL_NAME[family]}` : model;
     return `모델에 맞춰 바꿨어요 (${who}): ${parts.join(' · ')}`;
 }
 
 /**
- * Matches 🔷 / 🔶 to the connected model. Without `force` it only acts when the preset or the model
+ * Matches the model toggles (🔷 / 🔶 / 🟣 / ⚪) to the connected model. Without `force` it only acts when the preset or the model
  * changed since last time, so a manual flip stays put until one of them changes.
  */
 export async function syncModelToggles({ force = false, silent = false } = {}) {
@@ -52,11 +52,11 @@ export async function syncModelToggles({ force = false, silent = false } = {}) {
     lastSignature = sig;
     const model = currentModelName();
     const changes = modelToggleChanges(model, s);
-    const { argon, carbon } = modelToggles();
-    const live = Object.fromEntries([argon, carbon].filter(Boolean).map(o => [o.id, o.enabled]));
+    const mt = modelToggles();
+    const live = Object.fromEntries(MODEL_FAMILIES.map(f => mt[f]).filter(Boolean).map(o => [o.id, o.enabled]));
     const real = Object.fromEntries(Object.entries(changes).filter(([id, on]) => live[id] !== on));
     const n = Object.keys(real).length ? await setToggles(real) : 0;
-    // Argon medium, Carbon low; any other model keeps whatever the user chose
+    // Argon medium, Carbon low, Neon / Hydrogen high; any other model keeps whatever the user chose
     const effort = s.model_auto_reasoning ? reasoningFor(modelFamily(model)) : '';
     const reasoned = effort && currentReasoning() !== effort && setReasoning(effort) ? effort : '';
     if ((n || reasoned) && !silent) toast('info', describe(model, n ? real : {}, reasoned), '🍋 레모나');

@@ -1,10 +1,10 @@
 /**
- * 레모나 도우미 (Lemona Companion) — SillyTavern extension for the 레모나 preset (v8.6 base).
+ * 레모나 도우미 (Lemona Companion) — SillyTavern extension for the 레모나 preset (v9.1 base).
  *
  * 1. 캐해: two-layer reading + colliding value pairs, spliced after </realism> and into <thinkingProcess>
  * 2. MVU: stat_data.캐해 dynamic layer (mask crack, per-pair lean)
  * 3. 토글 도우미: 택1 groups, health check, per-character toggle sets, analysis-based recommendations,
- *    🔷 Argon / 🔶 Carbon following the connected model
+ *    🔷 Argon / 🔶 Carbon / 🟣 Neon / ⚪ Hydrogen following the connected model
  * 4. 금지어 검수: live 「🚫 금지단어」 rules, highlight, AI fix with undo
  * 5. 반복 끊기: chat-specific breaker note built from recurring phrases and AI-found habits
  *
@@ -153,7 +153,7 @@ function init() {
     });
     eventSource.on(event_types.CHAT_COMPLETION_PROMPT_READY, onPromptReady);
     registerAutoToggle();
-    scheduleSettle(); // match 🔷 / 🔶 to whatever model is connected at startup
+    scheduleSettle(); // match 🔷 / 🔶 / 🟣 / ⚪ to whatever model is connected at startup
     eventSource.on(event_types.GENERATION_ENDED, () => {
         state.lastGenType = null;
         updateStatus();

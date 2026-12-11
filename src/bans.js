@@ -46,6 +46,23 @@ function afterColon(line) {
     return i === -1 ? '' : line.slice(i + 1);
 }
 
+/**
+ * The list part of an "A." … "D." line. Up to v8.6 a label ends in a colon ("B. Exact phrases: …");
+ * from v8.7 the list follows the letter directly ("A. 서늘한, …", "C. (note) 음경, …").
+ */
+function listPart(line) {
+    return line.includes(':') ? afterColon(line) : line.replace(/^[A-D]\.\s*/, '');
+}
+
+// Spellings a compact absolute ban only names as "in any spelling" (v8.7+): 눈곱 / 눈꼽, 만큼 / 만치
+const SPELLING_SWAPS = [['곱', '꼽'], ['만큼', '만치']];
+
+function spellingVariants(word) {
+    let out = [word];
+    for (const [a, b] of SPELLING_SWAPS) out = out.flatMap(w => (w.includes(a) ? [w, w.replace(a, b)] : [w]));
+    return [...new Set(out)];
+}
+
 /** Root used for prefix matching: 서늘한 → 서늘, 맹렬하게 → 맹렬, 원초적인 → 원초적, 축적된 → 축적. */
 export function stemOf(word) {
     const w = word.trim();
@@ -103,6 +120,22 @@ export function parseBanList(text) {
             inRestrained = false;
             inAbsolute = false;
         }
+        // v8.7+: one line per absolute ban, no "##" heading:
+        //   - "서늘" never appears in any form (서늘한, 서늘하게, … and the rest), …
+        //   - 눈곱만큼도 in any spelling never appears, and no other "…" phrase (티끌만큼도, …) replaces it.
+        if (inAbsolute && !absHead && /^-\s*/.test(l)) {
+            const head = l.match(/^-\s*["“']?([가-힣]+)["”']?\s+(?:never appears|in any)/)?.[1];
+            if (!head) continue;
+            const forms = l.match(/in any form\s*\(([^)]*)\)/i)?.[1];
+            if (forms || /in any form/i.test(l)) {
+                absRoots.push(head);
+                for (const f of splitList(String(forms ?? '').replace(/\s*and the rest\s*$/i, ''))) absRoots.push(stemOf(f.replace(/(?<=..)다$/, '')));
+            }
+            if (/in any spelling/i.test(l)) for (const w of spellingVariants(head)) absExact.push([w, '절대 금지']);
+            const swaps = l.match(/no other[^(]*\(([^)]*,[^)]*)\)/i)?.[1];
+            if (swaps) for (const w of splitList(swaps).filter(x => /^[가-힣]+$/.test(x))) absExact.push([w, `「${head}」 대신 쓰는 말도 금지`]);
+            continue;
+        }
         if (inAbsolute && absHead) {
             const forms = l.match(/covers every form:\s*(.+)$/i)?.[1];
             const spellings = l.match(/^-\s*Never write\s+(.+?)(?:,?\s+or any other spelling|\s+in narration|$)/i)?.[1];
@@ -116,13 +149,13 @@ export function parseBanList(text) {
             continue;
         }
         if (/^A\./.test(l)) {
-            const tail = afterColon(l);
+            const tail = listPart(l);
             const listLine = tail.includes(',') ? tail : lines.slice(i + 1).find(x => x.includes(','));
             rootWords.push(...splitList(listLine));
             res.roots = [...new Set(splitList(listLine).map(stemOf))];
-        } else if (/^B\./.test(l)) res.exact = splitList(afterColon(l));
-        else if (/^C\./.test(l)) res.slang = splitList(afterColon(l));
-        else if (/^D\./.test(l)) res.possessive = splitList(afterColon(l));
+        } else if (/^B\./.test(l)) res.exact = splitList(listPart(l));
+        else if (/^C\./.test(l)) res.slang = splitList(listPart(l));
+        else if (/^D\./.test(l)) res.possessive = splitList(listPart(l));
         else if (inRestrained && l.includes(',') && !/^Only when/i.test(l)) {
             res.restrained = [...new Set(splitList(l).map(stemOf))];
             inRestrained = false;
@@ -173,8 +206,9 @@ function presetContext() {
         return {
             lang,
             worn,
-            hearsay: lang === 'ko' && /hearsay|-단다|전언/i.test(langText),
-            enHinge: lang === 'en' && /double take|"Wait\."/i.test(langText),
+            // v9.1 words these as directives: "direct endings" (no -단다) and "shows it straight away" (no "Wait.")
+            hearsay: lang === 'ko' && /hearsay|-단다|전언|direct endings/i.test(langText),
+            enHinge: lang === 'en' && /double take|"Wait\."|say "wait" aloud/i.test(langText),
         };
     } catch {
         return { lang: '', worn: [], hearsay: false, enHinge: false };

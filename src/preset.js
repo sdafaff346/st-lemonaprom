@@ -266,23 +266,23 @@ export function healthCheck() {
     if (characterResetOn()) out.push({ level: 'info', text: '🔧 캐해 리셋이 켜져 있어요. 캐릭터가 돌아오면 다시 꺼 주세요. 켜 둔 동안 캐해 메모는 "채팅이 우선" 대신 카드 쪽으로 맞춰 넣어요.' });
     if (messenger?.enabled && status?.enabled) out.push({ level: 'warn', text: '메신저 모드와 상태창이 같이 켜져 있어요. 메신저 모드에서는 상태창을 꺼 주세요.' });
 
-    // Argon / Carbon compatibility: alternatives to each other, each for its own Gemini 4 variant
-    const argon = optional.find(o => o.id === 'lm_argon' || /Argon/i.test(o.name));
-    const carbon = optional.find(o => /Carbon/i.test(o.name));
-    if (argon?.enabled && carbon?.enabled) {
-        out.push({ level: 'warn', text: '🔷 Argon 호환과 🔶 Carbon 호환이 같이 켜져 있어요. Carbon은 Argon "대신" 켜는 항목이라 둘 중 하나만 켜 주세요.' });
+    // 🔷 Argon / 🔶 Carbon / 🟣 Neon / ⚪ Hydrogen compatibility: one per Gemini 4 variant, only one at a time
+    const mt = modelToggles();
+    const { carbon } = mt;
+    const onModels = MODEL_FAMILIES.filter(f => mt[f]?.enabled);
+    if (onModels.length > 1) {
+        out.push({ level: 'warn', text: `모델 호환 토글이 ${onModels.length}개 같이 켜져 있어요: ${onModels.map(f => MODEL_LABEL[f]).join(', ')}. 지금 쓰는 모델 것 하나만 켜 주세요.` });
     }
     const model = currentModelName();
     // With model auto-switching on, these resolve themselves on the next change or send
     if (model && !getSettings().model_auto_toggle) {
-        if (argon?.enabled && !carbon?.enabled && !/argon/i.test(model)) {
-            out.push({ level: 'info', text: `🔷 Argon 호환이 켜져 있는데 지금 모델은 ${model}이에요. Gemini 4 Argon이 아니면 꺼도 돼요.` });
+        const family = modelFamily(model);
+        if (onModels.length === 1 && family && onModels[0] !== family) {
+            out.push({ level: 'info', text: `${MODEL_LABEL[onModels[0]]} 호환이 켜져 있는데 지금 모델은 ${model}이에요. Gemini 4 ${MODEL_NAME[onModels[0]]}이 아니면 꺼도 돼요.` });
         }
-        if (carbon?.enabled && !argon?.enabled && !/carbon/i.test(model)) {
-            out.push({ level: 'info', text: `🔶 Carbon 호환이 켜져 있는데 지금 모델은 ${model}이에요. Gemini 4 Carbon이 아니면 꺼도 돼요.` });
+        if (MODEL_FAMILIES.includes(family) && mt[family] && !mt[family].enabled) {
+            out.push({ level: 'info', text: `Gemini 4 ${MODEL_NAME[family]}을 쓰고 있어요. ${MODEL_LABEL[family]} 호환을 켜면 좋아요.` });
         }
-        if (/\bargon\b/i.test(model) && !argon?.enabled) out.push({ level: 'info', text: 'Gemini 4 Argon을 쓰고 있어요. 🔷 Argon 호환을 켜면 좋아요.' });
-        if (/\bcarbon\b/i.test(model) && !carbon?.enabled) out.push({ level: 'info', text: 'Gemini 4 Carbon을 쓰고 있어요. 🔶 Carbon 호환을 켜면 좋아요.' });
     }
     // Carbon rejects non-zero penalties with HTTP 400, and works best with low reasoning
     if (carbon?.enabled || /\bcarbon\b/i.test(model)) {
@@ -328,54 +328,62 @@ export function neighbourNotices() {
 
 // ---------------------------------------------------------------- model compatibility toggles
 
-/** 🔷 Argon / 🔶 Carbon entries of the active preset (either may be missing, e.g. v7.2.1 has no 🔶). */
+/** Gemini 4 variants that have their own compatibility entry in Lemona (🟣 / ⚪ since v9.1). */
+export const MODEL_FAMILIES = Object.freeze(['argon', 'carbon', 'neon', 'hydrogen']);
+export const MODEL_LABEL = Object.freeze({ argon: '🔷 Argon', carbon: '🔶 Carbon', neon: '🟣 Neon', hydrogen: '⚪ Hydrogen' });
+export const MODEL_NAME = Object.freeze({ argon: 'Argon', carbon: 'Carbon', neon: 'Neon', hydrogen: 'Hydrogen' });
+const MODEL_ENTRY = {
+    argon: o => o.id === 'lm_argon' || /Argon/i.test(o.name),
+    carbon: o => /Carbon/i.test(o.name),
+    neon: o => o.id === 'lm_neon' || /\bNeon\b/i.test(o.name),
+    hydrogen: o => o.id === 'lm_hydrogen' || /Hydrogen/i.test(o.name),
+};
+
+/**
+ * 🔷 Argon / 🔶 Carbon / 🟣 Neon / ⚪ Hydrogen entries of the active preset. Any may be missing:
+ * v7.2.1 has no 🔶, and only v9.1+ has 🟣 / ⚪.
+ */
 export function modelToggles() {
     const { optional } = readToggles();
-    return {
-        argon: optional.find(o => o.id === 'lm_argon' || /Argon/i.test(o.name)) ?? null,
-        carbon: optional.find(o => /Carbon/i.test(o.name)) ?? null,
-    };
+    return Object.fromEntries(MODEL_FAMILIES.map(f => [f, optional.find(MODEL_ENTRY[f]) ?? null]));
 }
 
 /** Identifiers that follow the model and so never belong in a per-character set. */
 export function modelToggleIds() {
-    const { argon, carbon } = modelToggles();
-    return new Set([argon?.id, carbon?.id].filter(Boolean));
+    const mt = modelToggles();
+    return new Set(MODEL_FAMILIES.map(f => mt[f]?.id).filter(Boolean));
 }
 
+// Hydrogen is the Flash successor, so its own name is checked before "flash" sends it to "other"
 const OTHER_MODEL_RE = /claude|gpt|chatgpt|\bo[134]\b|o[134]-|glm|deepseek|grok|mistral|llama|qwen|kimi|moonshot|command-r|nova|gemma|gemini-(?:1|2|3)[.\-]|gemini.*flash|flash|haiku|sonnet|opus|fable/i;
 
-/** 'argon' | 'carbon' | 'other' for a model id, '' when it is missing or cannot be placed. */
+/** 'argon' | 'carbon' | 'neon' | 'hydrogen' | 'other' for a model id, '' when it is missing or cannot be placed. */
 export function modelFamily(model) {
     const m = String(model ?? '');
     if (!m) return '';
     if (/carbon/i.test(m)) return 'carbon';
     if (/argon/i.test(m)) return 'argon';
+    if (/hydrogen/i.test(m)) return 'hydrogen';
+    if (/(?:^|[^a-z])neon(?:[^a-z]|$)/i.test(m)) return 'neon';
     // "Other" only for names that are clearly another model. Since v7.4.1 the preset ships with 🔶 on,
     // so an alias or proxy name we cannot place must not switch it off.
     return OTHER_MODEL_RE.test(m) ? 'other' : '';
 }
 
-/** Changes that make 🔷 / 🔶 match `model`. Empty when nothing should move. */
+/** Changes that make the model toggles match `model`. Empty when nothing should move. */
 export function modelToggleChanges(model = currentModelName(), settings = getSettings()) {
     const family = modelFamily(model);
-    const { argon, carbon } = modelToggles();
-    if (!family || (!argon && !carbon)) return {};
+    const mt = modelToggles();
+    const present = MODEL_FAMILIES.filter(f => mt[f]);
+    if (!family || !present.length) return {};
     const changes = {};
-    const set = (entry, on) => {
-        if (entry) changes[entry.id] = on;
-    };
-    if (family === 'argon') {
-        set(argon, true);
-        set(carbon, false);
-    } else if (family === 'carbon') {
-        // A preset without 🔶 (v7.2.1) has nothing for Carbon; leave 🔷 alone rather than guess
-        if (!carbon) return {};
-        set(carbon, true);
-        set(argon, false);
+    if (MODEL_FAMILIES.includes(family)) {
+        // A preset without this model's entry (no 🔶 before v7.4.1, no 🟣 / ⚪ before v9.1) has nothing
+        // for it; leave the others alone rather than guess
+        if (!mt[family]) return {};
+        for (const f of present) changes[mt[f].id] = f === family;
     } else if (settings.model_other_off) {
-        set(argon, false);
-        set(carbon, false);
+        for (const f of present) changes[mt[f].id] = false;
     }
     return changes;
 }
@@ -383,7 +391,7 @@ export function modelToggleChanges(model = currentModelName(), settings = getSet
 // ---------------------------------------------------------------- per-character toggle sets
 // A character's set is the toggles to use with that character. Everything else uses the user's own
 // toggles (the "baseline"), which are remembered whenever no set is in force and put back when a
-// character without a set is opened. 🔷 / 🔶 are never part of either: they follow the model.
+// character without a set is opened. 🔷 / 🔶 / 🟣 / ⚪ are never part of either: they follow the model.
 
 const PRESET_KEY = '__preset';
 
@@ -391,7 +399,7 @@ export function currentPresetName() {
     return String(settingsObj()?.preset_settings_openai ?? '');
 }
 
-/** Snapshot of all optional toggles (택1 groups + 선택 entries), without 🔷 / 🔶 unless asked. */
+/** Snapshot of all optional toggles (택1 groups + 선택 entries), without the model toggles unless asked. */
 export function snapshotToggles({ withModel = false } = {}) {
     const { groups, optional } = readToggles();
     const skip = withModel ? new Set() : modelToggleIds();
@@ -413,7 +421,7 @@ export function savedSet() {
     return Object.keys(ids).length ? { preset: String(preset), ids } : null;
 }
 
-/** Only ids the active preset has, minus 🔷 / 🔶 (sets saved before v1.4.0 may still carry them). */
+/** Only ids the active preset has, minus the model toggles (sets saved before v1.4.0 may still carry them). */
 function applicable(ids) {
     const known = new Set(Object.keys(snapshotToggles()));
     return Object.fromEntries(Object.entries(ids ?? {}).filter(([id]) => known.has(id)));
@@ -499,7 +507,8 @@ export function resetForNewPreset() {
 
 // ---------------------------------------------------------------- reasoning effort
 
-const REASONING_FOR = { argon: 'medium', carbon: 'low' };
+// Neon: shallow on low (Medium~High recommended; Extra High is slow for little gain). Hydrogen: its default, High.
+const REASONING_FOR = { argon: 'medium', carbon: 'low', neon: 'high', hydrogen: 'high' };
 
 /** Reasoning effort the model family wants, or '' to leave it alone. */
 export function reasoningFor(family) {

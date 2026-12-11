@@ -55,9 +55,9 @@ export const defaultSettings = Object.freeze({
     toggles_keep_on_reload: true, // re-selecting the same preset (a connection profile, say) keeps the current toggles
     toggle_baseline: null, // { preset, snap }: the user's own toggles, restored for characters without a set
     toggle_set_active: false, // the toggles on screen came from a character's set
-    model_auto_toggle: true, // 🔷 Argon / 🔶 Carbon follow the connected model
+    model_auto_toggle: true, // 🔷 Argon / 🔶 Carbon / 🟣 Neon / ⚪ Hydrogen follow the connected model
     model_other_off: true, // any other model turns both off
-    model_auto_reasoning: true, // reasoning effort follows too: Argon medium, Carbon low
+    model_auto_reasoning: true, // reasoning effort follows too: Argon medium, Carbon low, Neon / Hydrogen high
 
     // ban checker
     bans_enabled: true,

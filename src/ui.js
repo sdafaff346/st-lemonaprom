@@ -13,7 +13,7 @@ import { readMvuState } from './mvu.js';
 import { applyCharacterToggles, clearTogglesForCharacter, describeChanges, detectLemona, FLAG_LABELS, healthCheck, inactiveReason, isActive, modelToggleIds, readToggles, recommendationChanges, saveTogglesForCharacter, selectInGroup, setToggles } from './preset.js';
 import { analyzeHabits, detectRepeats, getHabits, setHabits } from './repeat.js';
 
-const VERSION = '2.0.1';
+const VERSION = '2.1.0';
 
 // ================================================================ small building blocks
 
@@ -666,7 +666,7 @@ function togglesHtml() {
     const charBlock = cur
         ? `<section class="lmc-sec lmc-sec-char">
             <h4><i class="fa-solid fa-user"></i> ${esc(cur.char.name)} 전용 세트</h4>
-            <p class="lmc-hint">${saved ? '저장된 세트가 있어요. 이 캐릭터 채팅을 열면 자동으로 적용되고, 세트가 없는 캐릭터로 옮기면 원래 토글로 돌아가요.' : '저장된 세트가 없어요. 지금 토글을 이 캐릭터용으로 저장해 두면 다음부터 자동으로 바뀌어요.'} 🔷 Argon·🔶 Carbon 호환은 세트에 넣지 않고 모델을 따라가요.</p>
+            <p class="lmc-hint">${saved ? '저장된 세트가 있어요. 이 캐릭터 채팅을 열면 자동으로 적용되고, 세트가 없는 캐릭터로 옮기면 원래 토글로 돌아가요.' : '저장된 세트가 없어요. 지금 토글을 이 캐릭터용으로 저장해 두면 다음부터 자동으로 바뀌어요.'} 🔷 Argon·🔶 Carbon·🟣 Neon·⚪ Hydrogen 호환은 세트에 넣지 않고 모델을 따라가요.</p>
             <div class="lmc-btn-row">
                 <button type="button" class="lmc-btn lmc-btn-lemon" data-save-char><i class="fa-solid fa-floppy-disk"></i> 지금 토글 저장</button>
                 ${saved ? '<button type="button" class="lmc-btn lmc-btn-ghost" data-clear-char><i class="fa-solid fa-eraser"></i> 세트 지우기</button>' : ''}
@@ -833,9 +833,9 @@ function settingsHtml() {
         `<div class="lmc-btn-row"><button type="button" id="lmc_toggles" class="lmc-btn lmc-btn-lemon"><i class="fa-solid fa-sliders"></i> 토글 열기</button></div>
         ${switchRow('lmc_toggles_auto', '캐릭터별 세트 자동 적용', '세트가 없는 캐릭터는 원래 토글로 되돌려요')}
         ${switchRow('lmc_keep_reload', '같은 프리셋을 다시 불러와도 토글 유지', '연결 프로필을 바꿔도 내 토글이 그대로예요')}
-        ${switchRow('lmc_model_auto', '모델 따라 🔷/🔶 자동 전환', 'Argon이면 🔷, Carbon이면 🔶만 켜요')}
-        ${switchRow('lmc_model_reasoning', '모델 따라 추론 강도도', 'Argon은 medium, Carbon은 low')}
-        ${switchRow('lmc_model_other_off', '다른 모델이면 둘 다 끄기', 'Claude, 3.8 Flash처럼 다른 모델이 분명할 때만')}`,
+        ${switchRow('lmc_model_auto', '모델 따라 🔷/🔶/🟣/⚪ 자동 전환', 'Argon이면 🔷, Carbon이면 🔶, Neon이면 🟣, Hydrogen이면 ⚪만 켜요')}
+        ${switchRow('lmc_model_reasoning', '모델 따라 추론 강도도', 'Argon medium, Carbon low, Neon·Hydrogen high')}
+        ${switchRow('lmc_model_other_off', '다른 모델이면 모델 토글 다 끄기', 'Claude, 3.8 Flash처럼 다른 모델이 분명할 때만')}`,
     );
     const bans = card(
         '🚫',
