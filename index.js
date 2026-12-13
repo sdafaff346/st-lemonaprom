@@ -1,10 +1,10 @@
 /**
- * 레모나 도우미 (Lemona Companion) — SillyTavern extension for the 레모나 preset (v9.1 base).
+ * 레모나 도우미 (Lemona Companion) — SillyTavern extension for the 레모나 preset (v9.2 base).
  *
  * 1. 캐해: two-layer reading + colliding value pairs, spliced after </realism> and into <thinkingProcess>
  * 2. MVU: stat_data.캐해 dynamic layer (mask crack, per-pair lean)
  * 3. 토글 도우미: 택1 groups, health check, per-character toggle sets, analysis-based recommendations,
- *    🔷 Argon / 🔶 Carbon / 🟣 Neon / ⚪ Hydrogen following the connected model
+ *    🔷 Argon / 🔶 Carbon / 🟣 Neon / ⚪ Hydrogen following the connected model, thinking level per model
  * 4. 금지어 검수: live 「🚫 금지단어」 rules, highlight, AI fix with undo
  * 5. 반복 끊기: chat-specific breaker note built from recurring phrases and AI-found habits
  *
@@ -17,7 +17,7 @@ import { ctx, currentCharacter, ensureFullCharacter, getSettings, LOG, safeSub, 
 import { insightForPrompt, onPromptReady, refreshInjection } from './src/inject.js';
 import { buildInsightPrompt } from './src/insight.js';
 import { readMvuState, watchForMvu } from './src/mvu.js';
-import { applyTogglesForChat, detectLemona, healthCheck, inactiveReason, isActive, rememberBaseline } from './src/preset.js';
+import { applyThinkingLevel, applyTogglesForChat, detectLemona, healthCheck, inactiveReason, isActive, rememberBaseline } from './src/preset.js';
 import { analyzeHabits } from './src/repeat.js';
 import { addMenuButtons, applyActiveState, lastReplyId, mountSettings, openBanReport, openEditor, openToggles, runAnalysis, runChatAnalysis, setPower, syncActiveState, updateStatus } from './src/ui.js';
 
@@ -152,6 +152,17 @@ function init() {
         refreshInjection();
     });
     eventSource.on(event_types.CHAT_COMPLETION_PROMPT_READY, onPromptReady);
+    // v2.2: a custom (OpenAI-compatible) endpoint gets no thinking level from SillyTavern for Gemini 4,
+    // and its dropdown has no xhigh; the level picked for the model goes into the request here
+    if (event_types.CHAT_COMPLETION_SETTINGS_READY) {
+        eventSource.on(event_types.CHAT_COMPLETION_SETTINGS_READY, data => {
+            try {
+                if (isActive()) applyThinkingLevel(data);
+            } catch (e) {
+                console.warn(LOG, 'thinking level', e);
+            }
+        });
+    }
     registerAutoToggle();
     scheduleSettle(); // match 🔷 / 🔶 / 🟣 / ⚪ to whatever model is connected at startup
     eventSource.on(event_types.GENERATION_ENDED, () => {

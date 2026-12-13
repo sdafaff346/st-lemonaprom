@@ -1543,3 +1543,22 @@ mark.lmc-ban-possessive {
     outline: 3px solid var(--lmc-lemon);
     outline-offset: 2px;
 }
+
+/* v2.2: thinking-level picks while "follow the model" is off */
+.lmc-ui .lmc-dim {
+    opacity: 0.55;
+}
+.lmc-ui .lmc-tag-script {
+    color: var(--lmc-sky-2);
+    background: var(--lmc-sky);
+}
+.lmc-ui .lmc-issue-script {
+    border-left-color: #8fa9d4;
+}
+mark.lmc-ban-script {
+    background: rgb(120 160 220 / 24%);
+    border-bottom-color: rgb(80 120 190 / 70%);
+}
+.lmc-ban-badge-part.lmc-ban-script b {
+    color: #3d5a8a;
+}

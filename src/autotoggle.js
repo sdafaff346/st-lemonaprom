@@ -10,7 +10,7 @@
 // settled once things have been quiet for a moment, and checked once more right before sending.
 
 import { ctx, currentCharacter, getSettings, LOG, toast } from './core.js';
-import { applyTogglesForChat, currentModelName, currentReasoning, detectLemona, isActive, MODEL_FAMILIES, MODEL_LABEL, MODEL_NAME, modelFamily, modelToggleChanges, modelToggles, reasoningFor, resetForNewPreset, setReasoning, setToggles } from './preset.js';
+import { applyTogglesForChat, currentModelName, currentReasoning, detectLemona, isActive, MODEL_FAMILIES, MODEL_LABEL, MODEL_NAME, modelFamily, modelToggleChanges, modelToggles, reasoningFor, reasoningLabel, resetForNewPreset, setReasoning, setToggles } from './preset.js';
 
 const SETTLE_MS = 600;
 
@@ -35,7 +35,7 @@ function describe(model, changes, reasoning) {
     // What was switched on first, then what was switched off
     const moved = MODEL_FAMILIES.filter(f => mt[f] && mt[f].id in changes).sort((a, b) => Number(changes[mt[b].id]) - Number(changes[mt[a].id]));
     const parts = moved.map(f => `${MODEL_LABEL[f]} 호환 ${changes[mt[f].id] ? '켬' : '끔'}`);
-    if (reasoning) parts.push(`추론 강도 ${reasoning}`);
+    if (reasoning) parts.push(`추론 단계 ${reasoning}`);
     const who = MODEL_NAME[family] ? `Gemini 4 ${MODEL_NAME[family]}` : model;
     return `모델에 맞춰 바꿨어요 (${who}): ${parts.join(' · ')}`;
 }
@@ -56,9 +56,11 @@ export async function syncModelToggles({ force = false, silent = false } = {}) {
     const live = Object.fromEntries(MODEL_FAMILIES.map(f => mt[f]).filter(Boolean).map(o => [o.id, o.enabled]));
     const real = Object.fromEntries(Object.entries(changes).filter(([id, on]) => live[id] !== on));
     const n = Object.keys(real).length ? await setToggles(real) : 0;
-    // Argon medium, Carbon low, Neon / Hydrogen high; any other model keeps whatever the user chose
-    const effort = s.model_auto_reasoning ? reasoningFor(modelFamily(model)) : '';
-    const reasoned = effort && currentReasoning() !== effort && setReasoning(effort) ? effort : '';
+    // The level picked for this model (default Argon medium, Carbon low, Neon / Hydrogen high);
+    // any other model keeps whatever the user chose
+    const family = modelFamily(model);
+    const effort = s.model_auto_reasoning ? reasoningFor(family) : '';
+    const reasoned = effort && currentReasoning() !== effort && setReasoning(effort) ? reasoningLabel(family) : '';
     if ((n || reasoned) && !silent) toast('info', describe(model, n ? real : {}, reasoned), '🍋 레모나');
     return n + (reasoned ? 1 : 0);
 }

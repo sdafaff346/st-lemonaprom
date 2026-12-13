@@ -10,10 +10,10 @@ import { syncModelToggles } from './autotoggle.js';
 import { emptyMember, KIND_LABELS, KIND_SHORT, KINDS, MEMBER_FIELDS } from './cast.js';
 import { analyzeChatEvolution, analyzeCurrentCharacter, buildInsightPrompt, deleteChatProfile, deleteProfile, emptyPair, emptyRelation, isLongChatOnCard, LAYER_FIELDS, loadChatProfile, loadProfile, normalizeProfile, saveChatProfile, saveProfile, storyLength } from './insight.js';
 import { readMvuState } from './mvu.js';
-import { applyCharacterToggles, clearTogglesForCharacter, describeChanges, detectLemona, FLAG_LABELS, healthCheck, inactiveReason, isActive, modelToggleIds, readToggles, recommendationChanges, saveTogglesForCharacter, selectInGroup, setToggles } from './preset.js';
+import { applyCharacterToggles, clearTogglesForCharacter, currentModelName, describeChanges, detectLemona, FLAG_LABELS, healthCheck, inactiveReason, isActive, MODEL_FAMILIES, MODEL_LABEL, MODEL_NAME, modelFamily, modelToggleIds, readToggles, REASONING_LEVELS, REASONING_MODEL_DEFAULT, REASONING_RECOMMENDED, reasoningLabel, reasoningPick, reasoningReach, recommendationChanges, saveTogglesForCharacter, selectInGroup, setToggles } from './preset.js';
 import { analyzeHabits, detectRepeats, getHabits, setHabits } from './repeat.js';
 
-const VERSION = '2.1.0';
+const VERSION = '2.2.0';
 
 // ================================================================ small building blocks
 
@@ -40,6 +40,35 @@ function selectRow(id, title, options = '', desc = '') {
         <span class="lmc-srow-text">${title}${desc ? `<small>${desc}</small>` : ''}</span>
         <select class="lmc-input" id="${id}">${options}</select>
     </label>`;
+}
+
+// v2.2: thinking level per Gemini 4 model
+const REASONING_NAME = { auto: '모델 기본값 (안 보냄)', keep: '건드리지 않기', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh (가장 깊게, 느림)' };
+const REASONING_DESC = {
+    argon: 'low · medium · high. 레모나 추천 medium',
+    carbon: 'low · medium · high. 레모나 추천 low',
+    neon: 'low ~ xhigh. 레모나 추천 high (low는 얕아요)',
+    hydrogen: 'low ~ xhigh. 레모나 추천 high (느리면 medium)',
+};
+function reasoningOptions(family) {
+    return [...REASONING_LEVELS[family], 'auto', 'keep']
+        .map(v => `<option value="${v}">${REASONING_NAME[v]}${v === REASONING_RECOMMENDED[family] ? ' ★' : ''}${v === REASONING_MODEL_DEFAULT[family] ? ' (모델 기본)' : ''}</option>`)
+        .join('');
+}
+
+/** One line on whether the picked level reaches the connected model. */
+function reasoningReachText() {
+    const s = getSettings();
+    if (!s.model_auto_reasoning) return '';
+    const model = currentModelName();
+    const family = modelFamily(model);
+    if (!MODEL_FAMILIES.includes(family)) return model ? `지금 모델(${model})은 Gemini 4가 아니라서 추론 단계를 건드리지 않아요.` : '';
+    const reach = reasoningReach(model);
+    const name = `Gemini 4 ${MODEL_NAME[family]}`;
+    if (reach === 'none') return `⚠️ 지금 연결(Google AI Studio·Vertex AI)에서는 실리태번이 ${name}에 추론 단계를 보내지 않아요. 그래서 모델 기본값(${REASONING_MODEL_DEFAULT[family]})으로 돌아요. 고른 단계를 쓰려면 OpenRouter나 사용자 지정(OpenAI 호환) 연결을 써 주세요.`;
+    if (reach === 'direct') return s.model_reasoning_send ? `지금 ${name}: ${reasoningLabel(family)} 단계를 요청에 넣어 보내요.` : `⚠️ "요청에 직접 넣기"가 꺼져 있어서, 이 연결에서는 ${name}에 고른 단계가 안 갈 수 있어요.`;
+    if (reach === 'st') return `지금 ${name}: ${reasoningLabel(family)} 단계로 보내요.`;
+    return `지금 ${name}: ${reasoningLabel(family)}.`;
 }
 
 function card(icon, title, sub, body, open = false) {
@@ -834,8 +863,12 @@ function settingsHtml() {
         ${switchRow('lmc_toggles_auto', '캐릭터별 세트 자동 적용', '세트가 없는 캐릭터는 원래 토글로 되돌려요')}
         ${switchRow('lmc_keep_reload', '같은 프리셋을 다시 불러와도 토글 유지', '연결 프로필을 바꿔도 내 토글이 그대로예요')}
         ${switchRow('lmc_model_auto', '모델 따라 🔷/🔶/🟣/⚪ 자동 전환', 'Argon이면 🔷, Carbon이면 🔶, Neon이면 🟣, Hydrogen이면 ⚪만 켜요')}
-        ${switchRow('lmc_model_reasoning', '모델 따라 추론 강도도', 'Argon medium, Carbon low, Neon·Hydrogen high')}
-        ${switchRow('lmc_model_other_off', '다른 모델이면 모델 토글 다 끄기', 'Claude, 3.8 Flash처럼 다른 모델이 분명할 때만')}`,
+        ${switchRow('lmc_model_other_off', '다른 모델이면 모델 토글 다 끄기', 'Claude, 3.8 Flash처럼 다른 모델이 분명할 때만')}
+        <div class="lmc-subhead"><i class="fa-solid fa-brain"></i> 추론 단계 (Gemini 4)</div>
+        ${switchRow('lmc_model_reasoning', '모델 따라 추론 단계도 바꾸기', '아래에서 모델마다 고른 단계로 바꿔요')}
+        <div id="lmc_reasoning_picks">${MODEL_FAMILIES.map(f => selectRow(`lmc_reason_${f}`, `${MODEL_LABEL[f]}`, reasoningOptions(f), REASONING_DESC[f])).join('')}</div>
+        ${switchRow('lmc_reasoning_send', '요청에 직접 넣기', 'OpenRouter · 사용자 지정(OpenAI 호환) 연결일 때 고른 단계를 요청에 넣어요. 직접 적은 추가 파라미터가 있으면 그게 우선이에요')}
+        <p class="lmc-hint" id="lmc_reasoning_reach"></p>`,
     );
     const bans = card(
         '🚫',
@@ -1034,13 +1067,24 @@ function bindSettings() {
     num('#lmc_chat_budget', 'chat_budget', 4000, 80000);
     check('#lmc_lore_global', 'lore_include_global');
     num('#lmc_lore_budget', 'lore_budget', 2000, 60000);
-    for (const [id, key] of [['#lmc_model_auto', 'model_auto_toggle'], ['#lmc_model_other_off', 'model_other_off'], ['#lmc_model_reasoning', 'model_auto_reasoning']]) {
+    for (const [id, key] of [['#lmc_model_auto', 'model_auto_toggle'], ['#lmc_model_other_off', 'model_other_off'], ['#lmc_model_reasoning', 'model_auto_reasoning'], ['#lmc_reasoning_send', 'model_reasoning_send']]) {
         $(id)
             .prop('checked', !!s[key])
             .on('change', async function () {
                 s[key] = $(this).prop('checked');
                 saveSettings();
                 if (s.model_auto_toggle) await syncModelToggles({ force: true });
+                updateStatus();
+            });
+    }
+    // v2.2: one thinking level per Gemini 4 model
+    for (const f of MODEL_FAMILIES) {
+        $(`#lmc_reason_${f}`)
+            .val(reasoningPick(f, s))
+            .on('change', async function () {
+                s.model_reasoning = { ...(s.model_reasoning ?? {}), [f]: String($(this).val() ?? '') };
+                saveSettings();
+                if (s.model_auto_toggle && s.model_auto_reasoning) await syncModelToggles({ force: true });
                 updateStatus();
             });
     }
@@ -1134,6 +1178,8 @@ export function updateStatus() {
     $('#lmc_insight_off').toggle(!moduleOn);
     $('#lmc_insight_module').prop('checked', moduleOn);
     setStat('#lmc_st_preset', lemona ? '레모나' : '다른 프리셋', lemona ? 'ok' : 'warn');
+    $('#lmc_reasoning_picks, #lmc_reasoning_send').closest('#lmc_reasoning_picks, .lmc-srow').toggleClass('lmc-dim', !s.model_auto_reasoning);
+    $('#lmc_reasoning_reach').text(reasoningReachText()).toggle(!!s.model_auto_reasoning && !!reasoningReachText());
     const chatVer = cur ? loadChatProfile() : null;
     const profile = cur ? loadProfile() : null;
     const long = !chatVer && profile && isLongChatOnCard({ source: 'card' }, s);
