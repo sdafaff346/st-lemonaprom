@@ -354,6 +354,10 @@ const UPDATE_RULES = [
     'UPDATE MODE. This character is already deep into a roleplay. <story_so_far> holds its most recent part and <current_reading> the reading used so far.',
     '- Describe {{char}} as they are NOW. Where the story has visibly changed them (a relationship moved, a belief broke, they softened or hardened, they decided something), the story wins over the card and over the current reading.',
     '- Change only what the story actually shows. Keep everything else from the current reading as it is.',
+    // v9.2 👤: a shift stays once it happens, and a big one needs the story time for it
+    '- A change the story made stays made: never walk {{char}} back toward the card. Weigh how much story time has passed; a big change is only as far along as the days that have gone by.',
+    // v9.2 👤: people read each other only from what they saw or heard, and a wrong read stands
+    '- What {{char}} believes about someone comes only from what {{char}} saw or heard in the story. Keep a mistaken belief as {{char}} holds it until the story gives a reason to see it differently; never fill in what {{char}} could not know.',
     '- Do not flatten. Growth adds a layer; it does not erase the old one. Keep the old fear or habit alive underneath, and keep the two layers in tension even if one has grown.',
     '- Keep the value pairs that still apply, in the same order, and move each lean to where the story now has it. Replace a pair only if the story has made it irrelevant.',
     '- base_crack: how much the inner layer shows now.',

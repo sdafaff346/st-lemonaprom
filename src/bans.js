@@ -7,13 +7,25 @@ import { enabledContentByName, isActive, languagePromptContent, presetLanguage, 
 import {
     EN_COLD_RE,
     EN_HINGE_RE,
-    JA_CONTRAST_RE,
+    EN_NEG_LEAD,
+    enPosLead,
+    JA_COLD_RE,
+    JA_CONTRAST_RE2,
+    JA_HINGE_RE,
+    KO_CONTRAST_RE2,
     KO_FALSE_FRIENDS,
-    ZH_CONTRAST_RE,
+    SPECK_RE,
+    ZH_COLD_RE,
+    ZH_CONTRAST_RE2,
+    ZH_HINGE_RE,
+    kanaFold,
     koHearsayHits,
     koPredicateAnchors,
     koSpacingRegex,
     matchesAnchor,
+    normaliseForScan,
+    remapHits,
+    scriptHits,
     toSimplified,
     wornPatterns,
 } from './lang.js';
@@ -129,7 +141,10 @@ export function parseBanList(text) {
             const forms = l.match(/in any form\s*\(([^)]*)\)/i)?.[1];
             if (forms || /in any form/i.test(l)) {
                 absRoots.push(head);
-                for (const f of splitList(String(forms ?? '').replace(/\s*and the rest\s*$/i, ''))) absRoots.push(stemOf(f.replace(/(?<=..)다$/, '')));
+                for (const f of splitList(String(forms ?? '').replace(/\s*and the rest\s*$/i, ''))) {
+                    absRoots.push(stemOf(f.replace(/(?<=..)다$/, '')));
+                    rootWords.push(f); // v2.2: 서느런 → 서느렇게, 서느레 (ㅎ-irregular) through its predicate anchor
+                }
             }
             if (/in any spelling/i.test(l)) for (const w of spellingVariants(head)) absExact.push([w, '절대 금지']);
             const swaps = l.match(/no other[^(]*\(([^)]*,[^)]*)\)/i)?.[1];
@@ -209,9 +224,14 @@ function presetContext() {
             // v9.1 words these as directives: "direct endings" (no -단다) and "shows it straight away" (no "Wait.")
             hearsay: lang === 'ko' && /hearsay|-단다|전언|direct endings/i.test(langText),
             enHinge: lang === 'en' && /double take|"Wait\."|say "wait" aloud/i.test(langText),
+            // v2.2: the same rule in the Japanese and Chinese language entries ("may still say 待って / 等等 aloud")
+            jaHinge: lang === 'ja' && /待って aloud|straight away/i.test(langText),
+            zhHinge: lang === 'zh' && /等等 aloud|straight away/i.test(langText),
+            // 🔍 v9.0+: every word in the output language's own script
+            script: /writing system|alphabet|stray characters|own script/i.test(presetPromptContent('lm_think')),
         };
     } catch {
-        return { lang: '', worn: [], hearsay: false, enHinge: false };
+        return { lang: '', worn: [], hearsay: false, enHinge: false, jaHinge: false, zhHinge: false, script: false };
     }
 }
 
@@ -226,9 +246,15 @@ export function getRules() {
         rules.lang = pc.lang;
         rules.hearsay = pc.hearsay;
         rules.enHinge = pc.enHinge;
+        rules.jaHinge = pc.jaHinge;
+        rules.zhHinge = pc.zhHinge;
+        rules.script = pc.script;
         // 서늘 in English (cool/chill for a voice or a look) — the ABSOLUTE ban names its translations
         rules.enCold = /cool,\s*chill/i.test(text);
-        rules.worn = pc.worn.flatMap(code => wornPatterns(code).map(p => ({ ...p, lang: code })));
+        // v2.2: …and the "not even a speck" family of 눈곱만큼도, in the reply's language
+        rules.speck = /눈곱만큼도/.test(text);
+        // Japanese patterns are matched on hiragana-folded text, so ノウズイ = のうずい
+        rules.worn = pc.worn.flatMap(code => wornPatterns(code).map(p => ({ ...p, lang: code, re: code === 'ja' ? new RegExp(kanaFold(p.re.source), p.re.flags) : p.re })));
         cache = { key, rules };
     }
     return cache.rules;
@@ -303,7 +329,17 @@ function falseFriend(root, tok, next) {
     return !!f && f(tok, next);
 }
 
+/**
+ * Banned words in `text`. v2.2: the text is normalised first (full-width letters, half-width kana,
+ * zero-width characters, decomposed Hangul, curly apostrophes) and the hits are mapped back, so a
+ * banned word written with a stray width or invisible character is still caught.
+ */
 export function findWords(text, rules = getRules()) {
+    const norm = normaliseForScan(text);
+    return remapHits(findWordsIn(norm ? norm.text : text, rules), norm);
+}
+
+function findWordsIn(text, rules) {
     const hits = [];
     const lower = text.toLowerCase();
     const anchors = rules.anchors ?? [];
@@ -355,11 +391,20 @@ export function findWords(text, rules = getRules()) {
     if (rules.enCold && /[A-Za-z]/.test(text)) {
         for (const m of text.matchAll(EN_COLD_RE)) if (free(m.index, m[0].length)) hits.push({ type: 'exact', word: '서늘 → cool/chill', index: m.index, length: m[0].length });
     }
+    // v2.2: 서늘 and 눈곱만큼도 in a Japanese or Chinese reply (the ABSOLUTE ban covers their translations)
+    const lang = rules.lang;
+    const simp = lang === 'zh' || rules.worn?.some(p => p.lang === 'zh') ? toSimplified(text) : text;
+    const absolute = (re, word, hay = text) => {
+        for (const m of hay.matchAll(re)) if (free(m.index, m[0].length)) hits.push({ type: 'exact', word, index: m.index, length: m[0].length });
+    };
+    if (rules.enCold && lang === 'ja') absolute(JA_COLD_RE, '서늘 → 冷ややか/冷たい');
+    if (rules.enCold && lang === 'zh') absolute(ZH_COLD_RE, '서늘 → 冰冷/冷冷', simp);
+    if (rules.speck && SPECK_RE[lang]) absolute(SPECK_RE[lang], '눈곱만큼도 → 같은 뜻', lang === 'zh' ? simp : text);
     // Worn wordings from the 🇺🇸 / 🇯🇵 / 🇨🇳 cliché toggles that are on
     if (rules.worn?.length) {
-        const simp = rules.worn.some(p => p.lang === 'zh') ? toSimplified(text) : text;
+        const folded = rules.worn.some(p => p.lang === 'ja') ? kanaFold(text) : text;
         for (const p of rules.worn) {
-            const hay = p.lang === 'zh' ? simp : text;
+            const hay = p.lang === 'zh' ? simp : p.lang === 'ja' ? folded : text;
             for (const m of hay.matchAll(p.re)) if (free(m.index, m[0].length)) hits.push({ type: 'worn', word: p.word, index: m.index, length: m[0].length });
         }
     }
@@ -385,7 +430,6 @@ export function sentenceRanges(text) {
 
 const EXCLAIM_FREE = 2; // more than this many -라니/-다니 endings in one reply counts as overuse
 const EXCLAIM_RE = /(?:라니|다니|하고는)[.!?…]*["'”’]?$/;
-const CONTRAST_RE = /[가-힣]+(?:이|가)\s?아니라[,\s]/;
 const NOT_BUT_RE = /(?<!\b(?:do|does|did|could|would|should|will|can|may|might|must|shall)\s)\bnot\s+(?:just\s+|only\s+|merely\s+|simply\s+)?(?:[\w'-]+\s+){0,4}?[\w'-]+,?\s+but\s+(?!(?:i|you|he|she|it|we|they|there|then|the|this|that|his|her|their|my|your|our)\b)/i;
 const NEGATED_RE = /\b(?:did|was|were|is|are|am|had|has|have|do|does|could|would|should|will|wo|ca|can)n[o']t\b|\b(?:did|was|were|is|are|am|had|has|have|could|would|should|will|can|does|do)\s+not\b|\bnever\s+\w/i;
 
@@ -447,15 +491,34 @@ export function scanReply(mes, prevMes = '') {
         negRun = [];
     };
     const narration = maskDialogue(masked);
+    const contrast = (r, word) => {
+        if (!issues.some(i => i.type === 'structure' && i.index === r.start && i.note === '교정 대비 구조')) issues.push({ type: 'structure', word, note: '교정 대비 구조', index: r.start, length: r.end - r.start, text: mes.slice(r.start, r.end) });
+    };
+    const hinge = (r, word, said, s) => {
+        if (said.trim() === s.trim()) issues.push({ type: 'structure', word, note: '서술 속 되묻기 (대사는 괜찮아요)', index: r.start, length: r.end - r.start, text: mes.slice(r.start, r.end) });
+    };
+    let prevNeg = null; // "It wasn't X." waiting for "It was Y."
     for (const r of sentences) {
         const s = masked.slice(r.start, r.end);
         const said = narration.slice(r.start, r.end);
-        if (ZH_CONTRAST_RE.test(toSimplified(s))) issues.push({ type: 'structure', word: '不是A而是B', note: '교정 대비 구조', index: r.start, length: r.end - r.start, text: mes.slice(r.start, r.end) });
-        if (JA_CONTRAST_RE.test(s)) issues.push({ type: 'structure', word: 'AではなくB', note: '교정 대비 구조', index: r.start, length: r.end - r.start, text: mes.slice(r.start, r.end) });
+        // v2.2: 并非/不只是…更是 and comma-less 不是…而是 too (the 🚫 corrective-contrast ban covers every language)
+        if (ZH_CONTRAST_RE2.test(toSimplified(s))) contrast(r, '不是A而是B');
+        if (JA_CONTRAST_RE2.test(s)) contrast(r, 'AではなくB');
         // v8.3+ English toggle: the narration never stages a double take ("Wait." "Hold on.")
-        if (rules.enHinge && EN_HINGE_RE.test(said.trim()) && said.trim() === s.trim()) issues.push({ type: 'structure', word: 'Wait.', note: '서술 속 되묻기 (대사는 괜찮아요)', index: r.start, length: r.end - r.start, text: mes.slice(r.start, r.end) });
-        if (CONTRAST_RE.test(s)) issues.push({ type: 'structure', word: 'A가 아니라 B', note: '교정 대비 구조', index: r.start, length: r.end - r.start, text: mes.slice(r.start, r.end) });
-        if (NOT_BUT_RE.test(s)) issues.push({ type: 'structure', word: 'not A but B', note: '교정 대비 구조', index: r.start, length: r.end - r.start, text: mes.slice(r.start, r.end) });
+        if (rules.enHinge && EN_HINGE_RE.test(said.trim())) hinge(r, 'Wait.', said, s);
+        // v2.2: the same rule in the Japanese and Chinese language entries
+        if (rules.jaHinge && JA_HINGE_RE.test(said.trim())) hinge(r, '待って。', said, s);
+        if (rules.zhHinge && ZH_HINGE_RE.test(toSimplified(said.trim()))) hinge(r, '等等。', said, s);
+        // v2.2: 게/건 아니라 and -(이)라기보다 as well as 것이 아니라
+        if (KO_CONTRAST_RE2.test(s)) contrast(r, 'A가 아니라 B');
+        if (NOT_BUT_RE.test(s)) contrast(r, 'not A but B');
+        // v2.2: "It wasn't X. It was Y." spread over two sentences
+        const neg = s.match(EN_NEG_LEAD);
+        if (prevNeg && !neg && enPosLead(prevNeg.subj, prevNeg.verb).test(s)) {
+            const span = { start: prevNeg.start, end: r.end };
+            contrast(span, "It wasn't A. It was B.");
+        }
+        prevNeg = neg ? { subj: neg[1], verb: neg[2], start: r.start } : null;
         // "He did not A. He did not B. He C." — the ban list names this shape explicitly
         const opener = s.match(/^["'“”‘’(]*([A-Za-z]+)/)?.[1]?.toLowerCase();
         if (opener && NEGATED_RE.test(s)) {
@@ -463,7 +526,13 @@ export function scanReply(mes, prevMes = '') {
             negRun.push({ start: r.start, end: r.end, opener });
         } else {
             flushNegRun();
-    // v8.6 🌐 한국어: no hearsay endings in the narration (-단다, -댄다, -란다…); dialogue may use them
+        }
+        if (EXCLAIM_RE.test(s)) {
+            exclaims.push(r);
+        }
+    }
+    // v8.6 🌐 한국어: no hearsay endings in the narration (-단다, -댄다, -란다…); dialogue may use them.
+    // (v2.2: this ran once per sentence inside the loop before; once is enough)
     if (rules.hearsay) {
         for (const h of koHearsayHits(narration)) {
             if (issues.some(i => i.type === 'structure' && h.index >= i.index && h.index < i.index + i.length && i.word === '전언체')) continue;
@@ -471,9 +540,14 @@ export function scanReply(mes, prevMes = '') {
             issues.push({ type: 'structure', word: '전언체', note: `서술 속 ${h.word} (대사는 괜찮아요)`, index: r.start, length: r.end - r.start, text: mes.slice(r.start, r.end) });
         }
     }
-        }
-        if (EXCLAIM_RE.test(s)) {
-            exclaims.push(r);
+    // v2.2 (🔍 v9.0+): a word in another writing system. Glued mixes anywhere, foreign words in narration only.
+    if (rules.script && rules.lang) {
+        const norm = normaliseForScan(masked);
+        const story = norm ? norm.text : masked;
+        const hits = remapHits(scriptHits(story, maskDialogue(story), rules.lang), norm);
+        for (const h of hits) {
+            if (issues.some(i => h.index < i.index + i.length && i.index < h.index + h.length && i.type !== 'structure')) continue;
+            issues.push({ type: 'script', word: h.word, note: h.glued ? '한 단어에 다른 문자가 섞임' : '서술에 다른 언어 글자', index: h.index, length: h.length, text: mes.slice(h.index, h.index + h.length) });
         }
     }
     flushNegRun();
@@ -496,6 +570,7 @@ export const TYPE_LABEL = {
     restrained: '제한어',
     worn: '뻔한 표현',
     structure: '구조',
+    script: '다른 문자',
 };
 
 /** Blanks quoted dialogue ("…", “…”, 「…」, 『…』) so narration-only rules skip it; keeps every index. */
@@ -655,6 +730,7 @@ function fixSystemPrompt(rulesText, lang) {
         '- Change as little as possible. Do not add or remove story content, and do not touch words that are not part of the problem.',
         '- Use plain, natural words. Never swap in a rare, odd, or wrong word just to avoid a banned one, and never use one fixed substitute.',
         '- A banned root covers all its derived forms, so the replacement must not reuse the root.',
+        '- A word in another writing system (a foreign letter glued into a word, or a foreign-language word in the narration) is written in the reply\'s own language and script.',
         '- A corrective contrast is rewritten as a direct statement of what is true: "A가 아니라 B" becomes B, "not A but B" becomes B, and a run of negated sentences ("He did not A. He did not B. He C.") becomes the affirmative action or one plain sentence. Keep any joke or attitude the original carried.',
         '',
         'Rules:',

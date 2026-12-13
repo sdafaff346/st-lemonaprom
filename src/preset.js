@@ -290,6 +290,11 @@ export function healthCheck() {
         // With reasoning following the model, the effort notice resolves itself on the next send
         out.push(...(getSettings().model_auto_toggle && getSettings().model_auto_reasoning ? notes.filter(n => n.level === 'warn') : notes));
     }
+    // v2.2: the picked thinking level cannot reach a Gemini 4 model on Google AI Studio / Vertex AI
+    if (getSettings().model_auto_reasoning && model && reasoningReach(model) === 'none') {
+        const family = modelFamily(model);
+        out.push({ level: 'info', text: `지금 연결에서는 실리태번이 Gemini 4 ${MODEL_NAME[family]}에 추론 단계를 보내지 않아서 모델 기본값(${REASONING_MODEL_DEFAULT[family]})으로 돌아요. 고른 단계를 쓰려면 OpenRouter나 사용자 지정(OpenAI 호환) 연결로 바꿔 주세요.` });
+    }
     if (state.mvu && /Output only the story/.test(presetPromptContent('lm_think'))) {
         out.push({ level: 'info', text: 'MVU 감지: 추론의 "Output only the story" 줄은 확장이 보낼 때마다 "본문 뒤 변수 블록"으로 바꿔서 보내요.' });
     }
@@ -505,14 +510,49 @@ export function resetForNewPreset() {
     saveSettings();
 }
 
-// ---------------------------------------------------------------- reasoning effort
+// ---------------------------------------------------------------- reasoning effort (thinking level)
+//
+// Gemini 4 thinking levels (Google's model docs, Dec 2026): Argon and Carbon take low / medium / high
+// (default medium); Neon and Hydrogen take low / medium / high / xhigh (default high). None takes
+// "minimal", and the old thinking budget is refused with a level set.
+// The user picks one level per model (v2.2). 'auto' sends nothing, so the model uses its own default;
+// 'keep' leaves SillyTavern's dropdown as the user set it.
 
-// Neon: shallow on low (Medium~High recommended; Extra High is slow for little gain). Hydrogen: its default, High.
-const REASONING_FOR = { argon: 'medium', carbon: 'low', neon: 'high', hydrogen: 'high' };
+export const REASONING_LEVELS = Object.freeze({
+    argon: ['low', 'medium', 'high'],
+    carbon: ['low', 'medium', 'high'],
+    neon: ['low', 'medium', 'high', 'xhigh'],
+    hydrogen: ['low', 'medium', 'high', 'xhigh'],
+});
+/** The model's own default when nothing is sent. */
+export const REASONING_MODEL_DEFAULT = Object.freeze({ argon: 'medium', carbon: 'medium', neon: 'high', hydrogen: 'high' });
+// What Lemona recommends (v2.1 behaviour). Neon: shallow on low (Medium~High recommended; xhigh is slow for little gain).
+export const REASONING_RECOMMENDED = Object.freeze({ argon: 'medium', carbon: 'low', neon: 'high', hydrogen: 'high' });
+// SillyTavern's dropdown has no xhigh: its "Maximum" is the top level
+const ST_EFFORT = { low: 'low', medium: 'medium', high: 'high', xhigh: 'max', auto: 'auto' };
 
-/** Reasoning effort the model family wants, or '' to leave it alone. */
-export function reasoningFor(family) {
-    return REASONING_FOR[family] ?? '';
+/** The level the user picked for a model family: low / medium / high / xhigh, 'auto', 'keep', or '' for non-Gemini 4. */
+export function reasoningPick(family, settings = getSettings()) {
+    if (!MODEL_FAMILIES.includes(family)) return '';
+    const raw = String(settings.model_reasoning?.[family] ?? REASONING_RECOMMENDED[family]);
+    if (raw === 'auto' || raw === 'keep') return raw;
+    const levels = REASONING_LEVELS[family];
+    if (levels.includes(raw)) return raw;
+    // xhigh on a model without it, or a stray value: the nearest level it has
+    return raw === 'xhigh' || raw === 'max' ? levels[levels.length - 1] : REASONING_RECOMMENDED[family];
+}
+
+/** SillyTavern reasoning_effort value for the model family, or '' to leave the dropdown alone. */
+export function reasoningFor(family, settings = getSettings()) {
+    const pick = reasoningPick(family, settings);
+    return pick && pick !== 'keep' ? ST_EFFORT[pick] ?? '' : '';
+}
+
+/** Short label for a pick, for toasts and the settings hint. */
+export function reasoningLabel(family, settings = getSettings()) {
+    const pick = reasoningPick(family, settings);
+    if (pick === 'auto') return `모델 기본(${REASONING_MODEL_DEFAULT[family]})`;
+    return pick;
 }
 
 export function currentReasoning() {
@@ -528,6 +568,74 @@ export function setReasoning(value) {
     oai.reasoning_effort = value;
     saveSettings();
     return true;
+}
+
+// SillyTavern 1.19.1 turns reasoning_effort into a Gemini thinking level only for 2.5 / 3.x model names
+// (chat-completions.js isThinkingConfigModel). For a Gemini 4 id on Google AI Studio / Vertex AI it
+// sends no thinking setting at all, and the custom (OpenAI-compatible) source forwards reasoning_effort
+// only for OpenAI's own models. OpenRouter forwards it for every model.
+const ST_GEMINI_THINKING = m => (/^gemini-2.5-(flash|pro)/.test(m) && !/-image(-preview)?$/.test(m)) || /^gemini-3[.\d]*-(flash|pro)/.test(m);
+const NATIVE_GOOGLE = new Set(['makersuite', 'vertexai']);
+
+/**
+ * Whether the picked level actually reaches the model on this connection:
+ *   'st'      SillyTavern sends it by itself
+ *   'direct'  the extension adds it to the request (OpenRouter, custom endpoint) — needs model_reasoning_send
+ *   'none'    nothing can carry it (Google AI Studio / Vertex AI with a Gemini 4 id): the model's default applies
+ *   ''        not a Gemini 4 model, or nothing to send
+ */
+export function reasoningReach(model = currentModelName(), source = String(settingsObj()?.chat_completion_source ?? ''), settings = getSettings()) {
+    const family = modelFamily(model);
+    const pick = reasoningPick(family, settings);
+    if (!pick || pick === 'keep' || pick === 'auto') return '';
+    const id = String(model).replace(/^models\//, '');
+    if (NATIVE_GOOGLE.has(source)) return ST_GEMINI_THINKING(id) ? 'st' : 'none';
+    if (source === 'openrouter' || source === 'custom') return 'direct';
+    return 'st';
+}
+
+/** Adds `fields` to a custom endpoint's "Include Body Parameters" (YAML or JSON) without touching what is there. */
+export function mergeIncludeBody(body, fields) {
+    const text = String(body ?? '').trim();
+    const keys = Object.keys(fields);
+    // The user's own thinking setting wins
+    if (/reasoning_effort|reasoning\s*:|thinking_level|thinking_config|thinkingConfig|thinking_budget|thinkingBudget/i.test(text)) return null;
+    if (keys.includes('extra_body') && /^\s*["']?extra_body["']?\s*:/m.test(text)) return null;
+    if (text.startsWith('{')) {
+        try {
+            const obj = JSON.parse(text);
+            if (obj && typeof obj === 'object' && !Array.isArray(obj)) return JSON.stringify({ ...obj, ...fields });
+        } catch {
+            /* not JSON: YAML flow mapping, append below */
+            return null;
+        }
+    }
+    const yaml = keys.map(k => `${k}: ${JSON.stringify(fields[k])}`).join('\n');
+    return text ? `${text}\n${yaml}` : yaml;
+}
+
+/**
+ * CHAT_COMPLETION_SETTINGS_READY: puts the picked thinking level into requests that SillyTavern would
+ * send without one. Returns the level written, or ''.
+ */
+export function applyThinkingLevel(data, settings = getSettings()) {
+    if (!data || !settings.model_auto_reasoning || !settings.model_reasoning_send) return '';
+    const model = String(data.model ?? '');
+    const family = modelFamily(model);
+    const source = String(data.chat_completion_source ?? '');
+    if (reasoningReach(model, source, settings) !== 'direct') return '';
+    const level = reasoningPick(family, settings);
+    if (source === 'openrouter') {
+        // OpenRouter maps reasoning.effort to Gemini's thinking level itself
+        data.reasoning_effort = level;
+        return level;
+    }
+    // Google's OpenAI-compatible endpoint: reasoning_effort for low / medium / high, the native field for xhigh
+    const fields = level === 'xhigh' ? { extra_body: { google: { thinking_config: { thinking_level: 'xhigh' } } } } : { reasoning_effort: level };
+    const merged = mergeIncludeBody(data.custom_include_body, fields);
+    if (merged === null) return '';
+    data.custom_include_body = merged;
+    return level;
 }
 
 // ---------------------------------------------------------------- recommendations
