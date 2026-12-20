@@ -81,6 +81,7 @@ export const state = {
     lemona: false, // active preset looks like Lemona
     sidePrompts: new Set(), // system prompts of our own side generations in flight
     lastGenType: null,
+    promptStats: null, // v2.2.1: how much recent chat the last assembled Lemona prompt carried
 };
 
 export function ctx() {
@@ -181,6 +182,17 @@ export function isInFlight(message) {
 /** A finished story message: not a system line, not empty, not a placeholder someone is still filling. */
 export function isStoryMessage(message) {
     return !!message && !message.is_system && !!message.mes && message.mes !== '...' && !isInFlight(message);
+}
+
+/**
+ * v2.2.1: a story message that can still be read back, including one a memory extension hid after
+ * summarising it (ST marks hidden messages is_system). Narrator / comment / ST notices carry extra.type
+ * and stay out. For reading only (analysis, long-chat count, repetition).
+ */
+export function isReadableMessage(message) {
+    if (isStoryMessage(message)) return true;
+    if (!message?.is_system || message.extra?.type || message.extra?.isSmallSys || message.name === 'SillyTavern System') return false;
+    return !!message.mes && message.mes !== '...' && !isInFlight(message);
 }
 
 /**
@@ -355,7 +367,7 @@ export function recentReplies(limit) {
     const out = [];
     for (let i = (chat?.length ?? 0) - 1; i >= 0 && out.length < limit; i--) {
         const m = chat[i];
-        if (!m || m.is_user || !isStoryMessage(m)) continue;
+        if (!m || m.is_user || !isReadableMessage(m)) continue;
         out.unshift({ id: i, text: m.mes });
     }
     return out;

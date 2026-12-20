@@ -13,7 +13,7 @@ import { readMvuState } from './mvu.js';
 import { applyCharacterToggles, clearTogglesForCharacter, currentModelName, describeChanges, detectLemona, FLAG_LABELS, healthCheck, inactiveReason, isActive, MODEL_FAMILIES, MODEL_LABEL, MODEL_NAME, modelFamily, modelToggleIds, readToggles, REASONING_LEVELS, REASONING_MODEL_DEFAULT, REASONING_RECOMMENDED, reasoningLabel, reasoningPick, reasoningReach, recommendationChanges, saveTogglesForCharacter, selectInGroup, setToggles } from './preset.js';
 import { analyzeHabits, detectRepeats, getHabits, setHabits } from './repeat.js';
 
-const VERSION = '2.2.0';
+const VERSION = '2.2.1';
 
 // ================================================================ small building blocks
 

@@ -1,7 +1,7 @@
 // Prompt assembly. With the Lemona preset the insight goes right after </realism> and a checklist line
 // goes into <thinkingProcess>; with any other preset it falls back to an in-chat extension prompt.
 
-import { ctx, currentCharacter, getSettings, PROMPT_ROLE, PROMPT_TYPE, safeSub, state } from './core.js';
+import { chatIdentity, ctx, currentCharacter, getSettings, isReadableMessage, PROMPT_ROLE, PROMPT_TYPE, safeSub, state } from './core.js';
 import { activeProfile as pickProfile, buildInsightPrompt, isLongChatOnCard, thinkLineFor } from './insight.js';
 import { buildMvuRulesPrompt, mvuActive, MVU_OUTPUT_FORMAT, readMvuState } from './mvu.js';
 import { characterResetOn, detectLemona, fandomOn, isActive, modelToggles, presetBreakerOn } from './preset.js';
@@ -78,6 +78,40 @@ export function refreshInjection() {
     document.dispatchEvent(new CustomEvent('lemona:injected'));
 }
 
+/** Whitespace-collapsed text, so a message is found in the prompt however its line breaks were changed. */
+const flat = t => String(t ?? '').replace(/\s+/g, ' ').trim();
+
+/** Up to three 40-character pieces of a message (start, middle, end); finding any one counts as "sent". */
+function pieces(text) {
+    const t = flat(text);
+    if (t.length < 12) return [];
+    if (t.length <= 40) return [t];
+    const mid = Math.floor(t.length / 2) - 20;
+    return [t.slice(0, 40), t.slice(mid, mid + 40), t.slice(-40)];
+}
+
+/**
+ * v2.2.1: reads (never changes) the assembled prompt and records how many recent replies went in as
+ * their original text. A long chat whose prompt holds almost none of them loses its voice to summaries.
+ */
+export function measurePrompt(chat) {
+    const prompt = flat(chat.map(m => (typeof m?.content === 'string' ? m.content : '')).join('\n'));
+    if (!prompt) return;
+    const sent = m => pieces(m.mes).some(p => prompt.includes(p));
+    const all = (ctx().chat ?? []).filter(isReadableMessage);
+    const replies = all.filter(m => !m.is_user);
+    const recent = replies.slice(-10);
+    let original = 0;
+    for (const m of all.slice(-60)) if (sent(m)) original += flat(m.mes).length;
+    state.promptStats = {
+        id: chatIdentity(),
+        replies: replies.length,
+        checked: recent.length,
+        shown: recent.filter(sent).length,
+        share: Math.min(100, Math.round((original / prompt.length) * 100)),
+    };
+}
+
 /** CHAT_COMPLETION_PROMPT_READY: splice into the assembled Lemona prompt. */
 export function onPromptReady(eventData) {
     if (state.lastGenType === 'quiet' || !isActive()) return;
@@ -88,6 +122,8 @@ export function onPromptReady(eventData) {
     const s = getSettings();
     const isText = m => typeof m?.content === 'string';
     const thinkIdx = chat.findIndex(m => isText(m) && m.content.includes('<thinkingProcess>'));
+    // Only the real Lemona prompt is measured: another extension's raw request has no story to count
+    if (thinkIdx !== -1) measurePrompt(chat);
     const ins = insightForPrompt();
     const profile = ins?.profile ?? null;
 

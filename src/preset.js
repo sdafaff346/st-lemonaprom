@@ -1,6 +1,6 @@
 // Reads and switches the Lemona preset's toggles (Prompt Manager entries of the active CC preset).
 
-import { ctx, getSettings, LOG, readCharData, saveSettings, state, toast, writeCharData } from './core.js';
+import { chatIdentity, ctx, getSettings, LOG, readCharData, saveSettings, state, toast, writeCharData } from './core.js';
 
 const GLOBAL_ORDER_ID = 100001; // PromptManager dummyId for the global prompt order
 
@@ -298,8 +298,23 @@ export function healthCheck() {
     if (state.mvu && /Output only the story/.test(presetPromptContent('lm_think'))) {
         out.push({ level: 'info', text: 'MVU 감지: 추론의 "Output only the story" 줄은 확장이 보낼 때마다 "본문 뒤 변수 블록"으로 바꿔서 보내요.' });
     }
+    out.push(...longChatNotices());
     out.push(...neighbourNotices());
     return out;
+}
+
+/**
+ * v2.2.1: after a send, says so when a long chat's prompt carried almost none of the latest replies as
+ * written (memory summaries or a small context took their place). Reads the last measurement only.
+ */
+export function longChatNotices() {
+    const st = state.promptStats;
+    if (!st || st.id !== chatIdentity() || st.checked < 5) return [];
+    if (st.replies < Math.max(1, Number(getSettings().insight_long_chat) || 40) || st.shown >= 3) return [];
+    return [{
+        level: 'warn',
+        text: `지난번에 보낸 프롬에 최근 AI 답 ${st.checked}개 중 ${st.shown}개만 원문으로 들어갔어요 (채팅 원문은 프롬의 약 ${st.share}%). 긴 채팅에서 답이 밋밋해지는 흔한 원인이에요. 기억 확장에서 최근 원문을 6~10개 남기거나, 컨텍스트 크기가 너무 작지 않은지 확인해 주세요.`,
+    }];
 }
 
 /** Notes about other installed extensions whose features overlap with ours. */
