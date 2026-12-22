@@ -10,10 +10,10 @@ import { syncModelToggles } from './autotoggle.js';
 import { emptyMember, KIND_LABELS, KIND_SHORT, KINDS, MEMBER_FIELDS } from './cast.js';
 import { analyzeChatEvolution, analyzeCurrentCharacter, buildInsightPrompt, deleteChatProfile, deleteProfile, emptyPair, emptyRelation, isLongChatOnCard, LAYER_FIELDS, loadChatProfile, loadProfile, normalizeProfile, saveChatProfile, saveProfile, storyLength } from './insight.js';
 import { readMvuState } from './mvu.js';
-import { applyCharacterToggles, clearTogglesForCharacter, currentModelName, describeChanges, detectLemona, FLAG_LABELS, healthCheck, inactiveReason, isActive, MODEL_FAMILIES, MODEL_LABEL, MODEL_NAME, modelFamily, modelToggleIds, readToggles, REASONING_LEVELS, REASONING_MODEL_DEFAULT, REASONING_RECOMMENDED, reasoningLabel, reasoningPick, reasoningReach, recommendationChanges, saveTogglesForCharacter, selectInGroup, setToggles } from './preset.js';
+import { applyCharacterToggles, clearTogglesForCharacter, currentModelName, describeChanges, detectLemona, FLAG_LABELS, healthCheck, inactiveReason, isActive, MODEL_FAMILIES, MODEL_LABEL, MODEL_NAME, modelFamily, modelTitle, modelToggleIds, readToggles, REASONING_LEVELS, REASONING_MODEL_DEFAULT, REASONING_RECOMMENDED, reasoningLabel, reasoningPick, reasoningReach, recommendationChanges, saveTogglesForCharacter, selectInGroup, setToggles } from './preset.js';
 import { analyzeHabits, detectRepeats, getHabits, setHabits } from './repeat.js';
 
-const VERSION = '2.2.1';
+const VERSION = '2.2.2';
 
 // ================================================================ small building blocks
 
@@ -43,12 +43,13 @@ function selectRow(id, title, options = '', desc = '') {
 }
 
 // v2.2: thinking level per Gemini 4 model
-const REASONING_NAME = { auto: '모델 기본값 (안 보냄)', keep: '건드리지 않기', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh (가장 깊게, 느림)' };
+const REASONING_NAME = { auto: '모델 기본값 (안 보냄)', keep: '건드리지 않기', minimal: 'minimal (가장 얕게, 빠름)', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh (가장 깊게, 느림)' };
 const REASONING_DESC = {
     argon: 'low · medium · high. 레모나 추천 medium',
     carbon: 'low · medium · high. 레모나 추천 low',
     neon: 'low ~ xhigh. 레모나 추천 high (low는 얕아요)',
     hydrogen: 'low ~ xhigh. 레모나 추천 high (느리면 medium)',
+    helium: 'minimal ~ xhigh. 레모나 추천 high',
 };
 function reasoningOptions(family) {
     return [...REASONING_LEVELS[family], 'auto', 'keep']
@@ -62,9 +63,9 @@ function reasoningReachText() {
     if (!s.model_auto_reasoning) return '';
     const model = currentModelName();
     const family = modelFamily(model);
-    if (!MODEL_FAMILIES.includes(family)) return model ? `지금 모델(${model})은 Gemini 4가 아니라서 추론 단계를 건드리지 않아요.` : '';
+    if (!MODEL_FAMILIES.includes(family)) return model ? `지금 모델(${model})은 레모나 모델 토글이 있는 Gemini가 아니라서 추론 단계를 건드리지 않아요.` : '';
     const reach = reasoningReach(model);
-    const name = `Gemini 4 ${MODEL_NAME[family]}`;
+    const name = modelTitle(family);
     if (reach === 'none') return `⚠️ 지금 연결(Google AI Studio·Vertex AI)에서는 실리태번이 ${name}에 추론 단계를 보내지 않아요. 그래서 모델 기본값(${REASONING_MODEL_DEFAULT[family]})으로 돌아요. 고른 단계를 쓰려면 OpenRouter나 사용자 지정(OpenAI 호환) 연결을 써 주세요.`;
     if (reach === 'direct') return s.model_reasoning_send ? `지금 ${name}: ${reasoningLabel(family)} 단계를 요청에 넣어 보내요.` : `⚠️ "요청에 직접 넣기"가 꺼져 있어서, 이 연결에서는 ${name}에 고른 단계가 안 갈 수 있어요.`;
     if (reach === 'st') return `지금 ${name}: ${reasoningLabel(family)} 단계로 보내요.`;
@@ -695,7 +696,7 @@ function togglesHtml() {
     const charBlock = cur
         ? `<section class="lmc-sec lmc-sec-char">
             <h4><i class="fa-solid fa-user"></i> ${esc(cur.char.name)} 전용 세트</h4>
-            <p class="lmc-hint">${saved ? '저장된 세트가 있어요. 이 캐릭터 채팅을 열면 자동으로 적용되고, 세트가 없는 캐릭터로 옮기면 원래 토글로 돌아가요.' : '저장된 세트가 없어요. 지금 토글을 이 캐릭터용으로 저장해 두면 다음부터 자동으로 바뀌어요.'} 🔷 Argon·🔶 Carbon·🟣 Neon·⚪ Hydrogen 호환은 세트에 넣지 않고 모델을 따라가요.</p>
+            <p class="lmc-hint">${saved ? '저장된 세트가 있어요. 이 캐릭터 채팅을 열면 자동으로 적용되고, 세트가 없는 캐릭터로 옮기면 원래 토글로 돌아가요.' : '저장된 세트가 없어요. 지금 토글을 이 캐릭터용으로 저장해 두면 다음부터 자동으로 바뀌어요.'} 🔷 Argon·🔶 Carbon·🟣 Neon·⚪ Hydrogen·🎈 Helium 호환은 세트에 넣지 않고 모델을 따라가요.</p>
             <div class="lmc-btn-row">
                 <button type="button" class="lmc-btn lmc-btn-lemon" data-save-char><i class="fa-solid fa-floppy-disk"></i> 지금 토글 저장</button>
                 ${saved ? '<button type="button" class="lmc-btn lmc-btn-ghost" data-clear-char><i class="fa-solid fa-eraser"></i> 세트 지우기</button>' : ''}
@@ -862,7 +863,7 @@ function settingsHtml() {
         `<div class="lmc-btn-row"><button type="button" id="lmc_toggles" class="lmc-btn lmc-btn-lemon"><i class="fa-solid fa-sliders"></i> 토글 열기</button></div>
         ${switchRow('lmc_toggles_auto', '캐릭터별 세트 자동 적용', '세트가 없는 캐릭터는 원래 토글로 되돌려요')}
         ${switchRow('lmc_keep_reload', '같은 프리셋을 다시 불러와도 토글 유지', '연결 프로필을 바꿔도 내 토글이 그대로예요')}
-        ${switchRow('lmc_model_auto', '모델 따라 🔷/🔶/🟣/⚪ 자동 전환', 'Argon이면 🔷, Carbon이면 🔶, Neon이면 🟣, Hydrogen이면 ⚪만 켜요')}
+        ${switchRow('lmc_model_auto', '모델 따라 🔷/🔶/🟣/⚪/🎈 자동 전환', 'Argon이면 🔷, Carbon이면 🔶, Neon이면 🟣, Hydrogen이면 ⚪, Helium이면 🎈만 켜요')}
         ${switchRow('lmc_model_other_off', '다른 모델이면 모델 토글 다 끄기', 'Claude, 3.8 Flash처럼 다른 모델이 분명할 때만')}
         <div class="lmc-subhead"><i class="fa-solid fa-brain"></i> 추론 단계 (Gemini 4)</div>
         ${switchRow('lmc_model_reasoning', '모델 따라 추론 단계도 바꾸기', '아래에서 모델마다 고른 단계로 바꿔요')}

@@ -75,6 +75,21 @@ export function presetLanguage() {
     return on.length === 1 ? on[0].label : '';
 }
 
+/** Non-zero frequency / presence penalties, as "빈도 페널티 0.3" labels. */
+function penaltiesSet() {
+    const oai = settingsObj() ?? {};
+    // In memory ST keeps these as freq_pen_openai / pres_pen_openai; preset files use the long names
+    const freq = Number(oai.freq_pen_openai ?? oai.frequency_penalty ?? 0);
+    const pres = Number(oai.pres_pen_openai ?? oai.presence_penalty ?? 0);
+    return [freq ? `빈도 페널티 ${freq}` : '', pres ? `존재 페널티 ${pres}` : ''].filter(Boolean);
+}
+
+/** v2.2.2: Gemini Helium also answers HTTP 400 to any penalty (Google Cloud developer guide). */
+export function heliumSettingNotices() {
+    const bad = penaltiesSet();
+    return bad.length ? [{ level: 'warn', text: `Helium은 페널티가 0이 아니면 400 오류가 나요 (지금 ${bad.join(', ')}). AI 응답 설정에서 빈도·존재 페널티를 둘 다 0으로 바꿔 주세요.` }] : [];
+}
+
 /**
  * Sampler settings Gemini 4 Carbon needs: frequency and presence penalty at 0 (anything else
  * is rejected with HTTP 400) and reasoning effort low.
@@ -82,10 +97,7 @@ export function presetLanguage() {
 export function carbonSettingNotices() {
     const oai = settingsObj() ?? {};
     const out = [];
-    // In memory ST keeps these as freq_pen_openai / pres_pen_openai; preset files use the long names
-    const freq = Number(oai.freq_pen_openai ?? oai.frequency_penalty ?? 0);
-    const pres = Number(oai.pres_pen_openai ?? oai.presence_penalty ?? 0);
-    const bad = [freq ? `빈도 페널티 ${freq}` : '', pres ? `존재 페널티 ${pres}` : ''].filter(Boolean);
+    const bad = penaltiesSet();
     if (bad.length) {
         out.push({ level: 'warn', text: `Carbon은 페널티가 0이 아니면 400 오류가 나요 (지금 ${bad.join(', ')}). AI 응답 설정에서 빈도·존재 페널티를 둘 다 0으로 바꿔 주세요.` });
     }
@@ -278,10 +290,10 @@ export function healthCheck() {
     if (model && !getSettings().model_auto_toggle) {
         const family = modelFamily(model);
         if (onModels.length === 1 && family && onModels[0] !== family) {
-            out.push({ level: 'info', text: `${MODEL_LABEL[onModels[0]]} 호환이 켜져 있는데 지금 모델은 ${model}이에요. Gemini 4 ${MODEL_NAME[onModels[0]]}이 아니면 꺼도 돼요.` });
+            out.push({ level: 'info', text: `${MODEL_LABEL[onModels[0]]} 호환이 켜져 있는데 지금 모델은 ${model}이에요. ${modelTitle(onModels[0])}이 아니면 꺼도 돼요.` });
         }
         if (MODEL_FAMILIES.includes(family) && mt[family] && !mt[family].enabled) {
-            out.push({ level: 'info', text: `Gemini 4 ${MODEL_NAME[family]}을 쓰고 있어요. ${MODEL_LABEL[family]} 호환을 켜면 좋아요.` });
+            out.push({ level: 'info', text: `${modelTitle(family)}을 쓰고 있어요. ${MODEL_LABEL[family]} 호환을 켜면 좋아요.` });
         }
     }
     // Carbon rejects non-zero penalties with HTTP 400, and works best with low reasoning
@@ -290,10 +302,11 @@ export function healthCheck() {
         // With reasoning following the model, the effort notice resolves itself on the next send
         out.push(...(getSettings().model_auto_toggle && getSettings().model_auto_reasoning ? notes.filter(n => n.level === 'warn') : notes));
     }
+    if (mt.helium?.enabled || /helium/i.test(model)) out.push(...heliumSettingNotices());
     // v2.2: the picked thinking level cannot reach a Gemini 4 model on Google AI Studio / Vertex AI
     if (getSettings().model_auto_reasoning && model && reasoningReach(model) === 'none') {
         const family = modelFamily(model);
-        out.push({ level: 'info', text: `지금 연결에서는 실리태번이 Gemini 4 ${MODEL_NAME[family]}에 추론 단계를 보내지 않아서 모델 기본값(${REASONING_MODEL_DEFAULT[family]})으로 돌아요. 고른 단계를 쓰려면 OpenRouter나 사용자 지정(OpenAI 호환) 연결로 바꿔 주세요.` });
+        out.push({ level: 'info', text: `지금 연결에서는 실리태번이 ${modelTitle(family)}에 추론 단계를 보내지 않아서 모델 기본값(${REASONING_MODEL_DEFAULT[family]})으로 돌아요. 고른 단계를 쓰려면 OpenRouter나 사용자 지정(OpenAI 호환) 연결로 바꿔 주세요.` });
     }
     if (state.mvu && /Output only the story/.test(presetPromptContent('lm_think'))) {
         out.push({ level: 'info', text: 'MVU 감지: 추론의 "Output only the story" 줄은 확장이 보낼 때마다 "본문 뒤 변수 블록"으로 바꿔서 보내요.' });
@@ -348,15 +361,21 @@ export function neighbourNotices() {
 
 // ---------------------------------------------------------------- model compatibility toggles
 
-/** Gemini 4 variants that have their own compatibility entry in Lemona (🟣 / ⚪ since v9.1). */
-export const MODEL_FAMILIES = Object.freeze(['argon', 'carbon', 'neon', 'hydrogen']);
-export const MODEL_LABEL = Object.freeze({ argon: '🔷 Argon', carbon: '🔶 Carbon', neon: '🟣 Neon', hydrogen: '⚪ Hydrogen' });
-export const MODEL_NAME = Object.freeze({ argon: 'Argon', carbon: 'Carbon', neon: 'Neon', hydrogen: 'Hydrogen' });
+/** Gemini variants that have their own compatibility entry in Lemona (🟣 / ⚪ since v9.1, 🎈 Helium since v9.3.7). */
+export const MODEL_FAMILIES = Object.freeze(['argon', 'carbon', 'neon', 'hydrogen', 'helium']);
+export const MODEL_LABEL = Object.freeze({ argon: '🔷 Argon', carbon: '🔶 Carbon', neon: '🟣 Neon', hydrogen: '⚪ Hydrogen', helium: '🎈 Helium' });
+export const MODEL_NAME = Object.freeze({ argon: 'Argon', carbon: 'Carbon', neon: 'Neon', hydrogen: 'Hydrogen', helium: 'Helium' });
+/** Full model name for messages: Helium (v9.3.7) is "Gemini Helium", the others "Gemini 4 …". */
+export function modelTitle(family) {
+    if (!MODEL_NAME[family]) return '';
+    return family === 'helium' ? 'Gemini Helium' : `Gemini 4 ${MODEL_NAME[family]}`;
+}
 const MODEL_ENTRY = {
     argon: o => o.id === 'lm_argon' || /Argon/i.test(o.name),
     carbon: o => /Carbon/i.test(o.name),
     neon: o => o.id === 'lm_neon' || /\bNeon\b/i.test(o.name),
     hydrogen: o => o.id === 'lm_hydrogen' || /Hydrogen/i.test(o.name),
+    helium: o => o.id === 'lm_helium' || /Helium/i.test(o.name),
 };
 
 /**
@@ -377,13 +396,14 @@ export function modelToggleIds() {
 // Hydrogen is the Flash successor, so its own name is checked before "flash" sends it to "other"
 const OTHER_MODEL_RE = /claude|gpt|chatgpt|\bo[134]\b|o[134]-|glm|deepseek|grok|mistral|llama|qwen|kimi|moonshot|command-r|nova|gemma|gemini-(?:1|2|3)[.\-]|gemini.*flash|flash|haiku|sonnet|opus|fable/i;
 
-/** 'argon' | 'carbon' | 'neon' | 'hydrogen' | 'other' for a model id, '' when it is missing or cannot be placed. */
+/** 'argon' | 'carbon' | 'neon' | 'hydrogen' | 'helium' | 'other' for a model id, '' when it is missing or cannot be placed. */
 export function modelFamily(model) {
     const m = String(model ?? '');
     if (!m) return '';
     if (/carbon/i.test(m)) return 'carbon';
     if (/argon/i.test(m)) return 'argon';
     if (/hydrogen/i.test(m)) return 'hydrogen';
+    if (/helium/i.test(m)) return 'helium'; // gemini-helium (v9.3.7 🎈)
     if (/(?:^|[^a-z])neon(?:[^a-z]|$)/i.test(m)) return 'neon';
     // "Other" only for names that are clearly another model. Since v7.4.1 the preset ships with 🔶 on,
     // so an alias or proxy name we cannot place must not switch it off.
@@ -528,8 +548,9 @@ export function resetForNewPreset() {
 // ---------------------------------------------------------------- reasoning effort (thinking level)
 //
 // Gemini 4 thinking levels (Google's model docs, Dec 2026): Argon and Carbon take low / medium / high
-// (default medium); Neon and Hydrogen take low / medium / high / xhigh (default high). None takes
-// "minimal", and the old thinking budget is refused with a level set.
+// (default medium); Neon and Hydrogen take low / medium / high / xhigh (default high). None of them
+// takes "minimal", and the old thinking budget is refused with a level set.
+// Gemini Helium (Google Cloud developer guide, Dec 2026) takes minimal / low / medium / high / xhigh (default high).
 // The user picks one level per model (v2.2). 'auto' sends nothing, so the model uses its own default;
 // 'keep' leaves SillyTavern's dropdown as the user set it.
 
@@ -538,13 +559,14 @@ export const REASONING_LEVELS = Object.freeze({
     carbon: ['low', 'medium', 'high'],
     neon: ['low', 'medium', 'high', 'xhigh'],
     hydrogen: ['low', 'medium', 'high', 'xhigh'],
+    helium: ['minimal', 'low', 'medium', 'high', 'xhigh'],
 });
 /** The model's own default when nothing is sent. */
-export const REASONING_MODEL_DEFAULT = Object.freeze({ argon: 'medium', carbon: 'medium', neon: 'high', hydrogen: 'high' });
+export const REASONING_MODEL_DEFAULT = Object.freeze({ argon: 'medium', carbon: 'medium', neon: 'high', hydrogen: 'high', helium: 'high' });
 // What Lemona recommends (v2.1 behaviour). Neon: shallow on low (Medium~High recommended; xhigh is slow for little gain).
-export const REASONING_RECOMMENDED = Object.freeze({ argon: 'medium', carbon: 'low', neon: 'high', hydrogen: 'high' });
-// SillyTavern's dropdown has no xhigh: its "Maximum" is the top level
-const ST_EFFORT = { low: 'low', medium: 'medium', high: 'high', xhigh: 'max', auto: 'auto' };
+export const REASONING_RECOMMENDED = Object.freeze({ argon: 'medium', carbon: 'low', neon: 'high', hydrogen: 'high', helium: 'high' });
+// SillyTavern's dropdown has no xhigh / minimal: its "Maximum" / "Minimum" are the top / bottom levels
+const ST_EFFORT = { minimal: 'min', low: 'low', medium: 'medium', high: 'high', xhigh: 'max', auto: 'auto' };
 
 /** The level the user picked for a model family: low / medium / high / xhigh, 'auto', 'keep', or '' for non-Gemini 4. */
 export function reasoningPick(family, settings = getSettings()) {
@@ -553,8 +575,10 @@ export function reasoningPick(family, settings = getSettings()) {
     if (raw === 'auto' || raw === 'keep') return raw;
     const levels = REASONING_LEVELS[family];
     if (levels.includes(raw)) return raw;
-    // xhigh on a model without it, or a stray value: the nearest level it has
-    return raw === 'xhigh' || raw === 'max' ? levels[levels.length - 1] : REASONING_RECOMMENDED[family];
+    // xhigh / minimal on a model without it, or a stray value: the nearest level it has
+    if (raw === 'xhigh' || raw === 'max') return levels[levels.length - 1];
+    if (raw === 'minimal' || raw === 'min') return levels[0];
+    return REASONING_RECOMMENDED[family];
 }
 
 /** SillyTavern reasoning_effort value for the model family, or '' to leave the dropdown alone. */
@@ -645,8 +669,8 @@ export function applyThinkingLevel(data, settings = getSettings()) {
         data.reasoning_effort = level;
         return level;
     }
-    // Google's OpenAI-compatible endpoint: reasoning_effort for low / medium / high, the native field for xhigh
-    const fields = level === 'xhigh' ? { extra_body: { google: { thinking_config: { thinking_level: 'xhigh' } } } } : { reasoning_effort: level };
+    // Google's OpenAI-compatible endpoint: reasoning_effort for low / medium / high, the native field for xhigh / minimal
+    const fields = level === 'xhigh' || level === 'minimal' ? { extra_body: { google: { thinking_config: { thinking_level: level } } } } : { reasoning_effort: level };
     const merged = mergeIncludeBody(data.custom_include_body, fields);
     if (merged === null) return '';
     data.custom_include_body = merged;

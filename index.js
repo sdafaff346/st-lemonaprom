@@ -4,7 +4,7 @@
  * 1. 캐해: two-layer reading + colliding value pairs, spliced after </realism> and into <thinkingProcess>
  * 2. MVU: stat_data.캐해 dynamic layer (mask crack, per-pair lean)
  * 3. 토글 도우미: 택1 groups, health check, per-character toggle sets, analysis-based recommendations,
- *    🔷 Argon / 🔶 Carbon / 🟣 Neon / ⚪ Hydrogen following the connected model, thinking level per model
+ *    🔷 Argon / 🔶 Carbon / 🟣 Neon / ⚪ Hydrogen / 🎈 Helium following the connected model, thinking level per model
  * 4. 금지어 검수: live 「🚫 금지단어」 rules, highlight, AI fix with undo
  * 5. 반복 끊기: chat-specific breaker note built from recurring phrases and AI-found habits
  *

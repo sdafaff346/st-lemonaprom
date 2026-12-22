@@ -1,5 +1,5 @@
 // Keeps Lemona's toggles in line when something outside the extension changes them:
-//  - the connected model changes → only the model toggles (🔷 Argon / 🔶 Carbon / 🟣 Neon / ⚪ Hydrogen)
+//  - the connected model changes → only the model toggles (🔷 Argon / 🔶 Carbon / 🟣 Neon / ⚪ Hydrogen / 🎈 Helium)
 //    and the reasoning effort follow it
 //  - the SAME preset is loaded again (a SillyTavern connection profile does this) → the toggles on
 //    screen are kept instead of falling back to the preset file, so a profile switch changes nothing
@@ -10,7 +10,7 @@
 // settled once things have been quiet for a moment, and checked once more right before sending.
 
 import { ctx, currentCharacter, getSettings, LOG, toast } from './core.js';
-import { applyTogglesForChat, currentModelName, currentReasoning, detectLemona, isActive, MODEL_FAMILIES, MODEL_LABEL, MODEL_NAME, modelFamily, modelToggleChanges, modelToggles, reasoningFor, reasoningLabel, resetForNewPreset, setReasoning, setToggles } from './preset.js';
+import { applyTogglesForChat, currentModelName, currentReasoning, detectLemona, isActive, MODEL_FAMILIES, MODEL_LABEL, modelFamily, modelTitle, modelToggleChanges, modelToggles, reasoningFor, reasoningLabel, resetForNewPreset, setReasoning, setToggles } from './preset.js';
 
 const SETTLE_MS = 600;
 
@@ -36,7 +36,7 @@ function describe(model, changes, reasoning) {
     const moved = MODEL_FAMILIES.filter(f => mt[f] && mt[f].id in changes).sort((a, b) => Number(changes[mt[b].id]) - Number(changes[mt[a].id]));
     const parts = moved.map(f => `${MODEL_LABEL[f]} 호환 ${changes[mt[f].id] ? '켬' : '끔'}`);
     if (reasoning) parts.push(`추론 단계 ${reasoning}`);
-    const who = MODEL_NAME[family] ? `Gemini 4 ${MODEL_NAME[family]}` : model;
+    const who = modelTitle(family) || model;
     return `모델에 맞춰 바꿨어요 (${who}): ${parts.join(' · ')}`;
 }
 
@@ -56,7 +56,7 @@ export async function syncModelToggles({ force = false, silent = false } = {}) {
     const live = Object.fromEntries(MODEL_FAMILIES.map(f => mt[f]).filter(Boolean).map(o => [o.id, o.enabled]));
     const real = Object.fromEntries(Object.entries(changes).filter(([id, on]) => live[id] !== on));
     const n = Object.keys(real).length ? await setToggles(real) : 0;
-    // The level picked for this model (default Argon medium, Carbon low, Neon / Hydrogen high);
+    // The level picked for this model (default Argon medium, Carbon low, Neon / Hydrogen / Helium high);
     // any other model keeps whatever the user chose
     const family = modelFamily(model);
     const effort = s.model_auto_reasoning ? reasoningFor(family) : '';

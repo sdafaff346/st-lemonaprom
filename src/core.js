@@ -55,12 +55,12 @@ export const defaultSettings = Object.freeze({
     toggles_keep_on_reload: true, // re-selecting the same preset (a connection profile, say) keeps the current toggles
     toggle_baseline: null, // { preset, snap }: the user's own toggles, restored for characters without a set
     toggle_set_active: false, // the toggles on screen came from a character's set
-    model_auto_toggle: true, // 🔷 Argon / 🔶 Carbon / 🟣 Neon / ⚪ Hydrogen follow the connected model
+    model_auto_toggle: true, // 🔷 Argon / 🔶 Carbon / 🟣 Neon / ⚪ Hydrogen / 🎈 Helium follow the connected model
     model_other_off: true, // any other model turns both off
     model_auto_reasoning: true, // reasoning effort follows too, at the level picked per model below
-    // v2.2: thinking level per Gemini 4 model. low / medium / high (/ xhigh for Neon and Hydrogen),
+    // v2.2: thinking level per Gemini model. low / medium / high (/ xhigh for Neon, Hydrogen, Helium; minimal for Helium),
     // 'auto' = send nothing (the model's own default), 'keep' = leave SillyTavern's dropdown alone
-    model_reasoning: { argon: 'medium', carbon: 'low', neon: 'high', hydrogen: 'high' },
+    model_reasoning: { argon: 'medium', carbon: 'low', neon: 'high', hydrogen: 'high', helium: 'high' },
     model_reasoning_send: true, // add the level to OpenRouter / custom-endpoint requests, which SillyTavern sends without it
 
     // ban checker
