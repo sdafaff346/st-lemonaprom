@@ -5,7 +5,7 @@ import { chatIdentity, ctx, currentCharacter, getSettings, isReadableMessage, PR
 import { activeProfile as pickProfile, buildInsightPrompt, isLongChatOnCard, thinkLineFor } from './insight.js';
 import { buildMvuRulesPrompt, mvuActive, MVU_OUTPUT_FORMAT, readMvuState } from './mvu.js';
 import { characterResetOn, detectLemona, fandomOn, isActive, modelToggles, presetBreakerOn } from './preset.js';
-import { buildBreakerNote, detectRepeats, getHabits } from './repeat.js';
+import { buildBreakerNote, detectRepeats, getHabits, pruneHabits } from './repeat.js';
 
 const KEYS = Object.freeze({
     insight: 'lemona_insight',
@@ -72,6 +72,7 @@ export function refreshInjection() {
     }
     // The preset's own 🧹 반복 끊기 is on: two breaker notes would stack the same instruction
     if (s.repeat_enabled && currentCharacter() && !(detectLemona() && presetBreakerOn())) {
+        pruneHabits(); // v2.3: habits recent replies no longer show are not sent any more
         const note = buildBreakerNote(detectRepeats(), getHabits());
         if (note) c.setExtensionPrompt(KEYS.breaker, sub(note), PROMPT_TYPE.IN_CHAT, 1, false, PROMPT_ROLE.system);
     }

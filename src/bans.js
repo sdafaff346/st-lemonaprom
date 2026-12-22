@@ -12,6 +12,7 @@ import {
     JA_COLD_RE,
     JA_CONTRAST_RE2,
     JA_HINGE_RE,
+    KO_PARTICLES,
     KO_CONTRAST_RE2,
     KO_FALSE_FRIENDS,
     SPECK_RE,
@@ -30,8 +31,8 @@ import {
     wornPatterns,
 } from './lang.js';
 
-// Josa, longest first so 에서 is tried before 에 (used to compare a token with a standalone banned word)
-const PARTICLES = ['으로서', '으로써', '이라도', '에게서', '한테서', '께서', '에서', '으로', '이나', '이랑', '처럼', '에게', '한테', '까지', '부터', '보다', '마저', '조차', '이며', '이고', '은', '는', '이', '가', '을', '를', '도', '만', '의', '에', '과', '와', '로', '나', '랑', '야', '아'];
+// Josa (lang.js), used to compare a token with a standalone banned word
+const PARTICLES = KO_PARTICLES;
 const EXACT_ONLY = new Set(['이기', '몰루']); // would collide with ordinary words when particles are stripped
 const TOKEN_RE = /[\p{L}\p{N}]+/gu;
 const RESTRAINED_CONT = /^(?:$|[하한히함해했스적이은는을를의에도만과와로으되된롭게])/;
@@ -437,8 +438,9 @@ const NEGATED_RE = /\b(?:did|was|were|is|are|am|had|has|have|do|does|could|would
  * Full scan of one reply.
  * @param {string} mes raw message text
  * @param {string} [prevMes] previous assistant reply (for the "not in consecutive replies" rules)
+ * @param {string} [userMes] the user's message this reply answers (for the echo check)
  */
-export function scanReply(mes, prevMes = '') {
+export function scanReply(mes, prevMes = '', userMes = '') {
     const rules = getRules();
     const masked = maskNonStory(mes);
     const words = findWords(masked, rules);
@@ -501,27 +503,31 @@ export function scanReply(mes, prevMes = '') {
     for (const r of sentences) {
         const s = masked.slice(r.start, r.end);
         const said = narration.slice(r.start, r.end);
+        // v2.3: corrective contrast is checked in the narration only; a character may say "그게 아니라" in speech
         // v2.2: 并非/不只是…更是 and comma-less 不是…而是 too (the 🚫 corrective-contrast ban covers every language)
-        if (ZH_CONTRAST_RE2.test(toSimplified(s))) contrast(r, '不是A而是B');
-        if (JA_CONTRAST_RE2.test(s)) contrast(r, 'AではなくB');
+        if (ZH_CONTRAST_RE2.test(toSimplified(said))) contrast(r, '不是A而是B');
+        if (JA_CONTRAST_RE2.test(said)) contrast(r, 'AではなくB');
         // v8.3+ English toggle: the narration never stages a double take ("Wait." "Hold on.")
         if (rules.enHinge && EN_HINGE_RE.test(said.trim())) hinge(r, 'Wait.', said, s);
         // v2.2: the same rule in the Japanese and Chinese language entries
         if (rules.jaHinge && JA_HINGE_RE.test(said.trim())) hinge(r, '待って。', said, s);
         if (rules.zhHinge && ZH_HINGE_RE.test(toSimplified(said.trim()))) hinge(r, '等等。', said, s);
         // v2.2: 게/건 아니라 and -(이)라기보다 as well as 것이 아니라
-        if (KO_CONTRAST_RE2.test(s)) contrast(r, 'A가 아니라 B');
-        if (NOT_BUT_RE.test(s)) contrast(r, 'not A but B');
+        if (KO_CONTRAST_RE2.test(said)) contrast(r, 'A가 아니라 B');
+        if (NOT_BUT_RE.test(said)) contrast(r, 'not A but B');
+        // v2.3: the 🚫 "no A-or-B questions" rule, shown only (a real choice in the story can be fine)
+        if (abQuestion(s)) issues.push({ type: 'structure', word: 'A야, B야?', note: '양자택일 질문 (표시만)', showOnly: true, index: r.start, length: r.end - r.start, text: mes.slice(r.start, r.end) });
         // v2.2: "It wasn't X. It was Y." spread over two sentences
-        const neg = s.match(EN_NEG_LEAD);
-        if (prevNeg && !neg && enPosLead(prevNeg.subj, prevNeg.verb).test(s)) {
+        const lead = said.trim();
+        const neg = lead.match(EN_NEG_LEAD);
+        if (prevNeg && !neg && enPosLead(prevNeg.subj, prevNeg.verb).test(lead)) {
             const span = { start: prevNeg.start, end: r.end };
             contrast(span, "It wasn't A. It was B.");
         }
         prevNeg = neg ? { subj: neg[1], verb: neg[2], start: r.start } : null;
         // "He did not A. He did not B. He C." — the ban list names this shape explicitly
-        const opener = s.match(/^["'“”‘’(]*([A-Za-z]+)/)?.[1]?.toLowerCase();
-        if (opener && NEGATED_RE.test(s)) {
+        const opener = lead.match(/^["'“”‘’(]*([A-Za-z]+)/)?.[1]?.toLowerCase();
+        if (opener && NEGATED_RE.test(lead)) {
             if (negRun.length && negRun[negRun.length - 1].opener !== opener) flushNegRun();
             negRun.push({ start: r.start, end: r.end, opener });
         } else {
@@ -551,6 +557,10 @@ export function scanReply(mes, prevMes = '') {
         }
     }
     flushNegRun();
+    // v2.3: the 🚫 "no echoing {{user}}'s last line by reflex" rule, shown only (a deliberate tease is fine)
+    for (const r of echoSentences(masked, sentences, userMes)) {
+        issues.push({ type: 'structure', word: '유저 말 되받기', note: '유저의 마지막 말을 그대로 받음 (표시만)', showOnly: true, index: r.start, length: r.end - r.start, text: mes.slice(r.start, r.end) });
+    }
     // -라니 / -다니 is a normal Korean exclamation; only flag it when a reply leans on it.
     // The first EXCLAIM_FREE stay, the rest are rewritten.
     if (exclaims.length > EXCLAIM_FREE) {
@@ -585,7 +595,47 @@ export function maskDialogue(text) {
 
 /** Issues the fixer should rewrite (possessive hits are often about objects, so they are only shown). */
 export function fixableIssues(issues) {
-    return issues.filter(i => i.type !== 'possessive');
+    return issues.filter(i => i.type !== 'possessive' && !i.showOnly);
+}
+
+// ---------------------------------------------------------------- v2.3: A-or-B questions, echoes
+
+const QUESTION_END = /[?？]["'”’」』)\]]*$/;
+const AB_RES = [
+    /(?:^|[\s,"“'‘])아니면\s/, // 먹을래, 아니면 잘래?
+    /[가-힣](래|까)[,，]?\s+(?:\S+\s+){0,3}?\S*?\1[?？]/, // 먹을래 잘래? / 갈까, 말까?
+    /\bor\s+(?!something\b|anything\b|else\b|what\b|not\b|so\b|two\b)\w+/i, // tea or coffee?
+    /それとも|[^、。]か[、，][^。？?]{1,24}か[？?]/, // 行く？それとも / 行くか、帰るか？
+];
+
+/** A question that hands {{user}} two options (Korean, English, Japanese; Chinese 还是 without 吗). */
+export function abQuestion(sentence) {
+    const s = String(sentence ?? '').trim();
+    if (!QUESTION_END.test(s)) return false;
+    if (AB_RES.some(re => re.test(s))) return true;
+    const z = toSimplified(s);
+    return /还是/.test(z) && !/吗/.test(z);
+}
+
+const letters = t => String(t ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+/**
+ * Sentences among the first three of a reply that repeat a run of the user's last message: 6 letters in
+ * Hangul, Chinese or Japanese (about a short clause), 14 in Latin script (about three words).
+ */
+export function echoSentences(masked, sentences, userMes) {
+    const user = letters(maskNonStory(userMes)).slice(-1500);
+    if (!user) return [];
+    const latin = (user.match(/[a-z]/g) ?? []).length * 2 > user.length;
+    const k = latin ? 14 : 6;
+    if (user.length < k) return [];
+    const grams = new Set();
+    for (let i = 0; i + k <= user.length; i++) grams.add(user.slice(i, i + k));
+    return sentences.slice(0, 3).filter(r => {
+        const s = letters(masked.slice(r.start, r.end));
+        for (let i = 0; i + k <= s.length; i++) if (grams.has(s.slice(i, i + k))) return true;
+        return false;
+    });
 }
 
 // ---------------------------------------------------------------- per-message helpers
@@ -599,10 +649,21 @@ function previousReplyText(mesId) {
     return '';
 }
 
+/** The user's message this reply answers ('' when another reply comes first). */
+function previousUserText(mesId) {
+    const { chat } = ctx();
+    for (let i = mesId - 1; i >= 0; i--) {
+        const m = chat[i];
+        if (!m || m.is_system) continue;
+        return m.is_user ? String(m.mes ?? '') : '';
+    }
+    return '';
+}
+
 export function scanMessage(mesId) {
     const m = ctx().chat?.[mesId];
     if (!m || m.is_user || m.is_system || !m.mes) return null;
-    return scanReply(m.mes, previousReplyText(mesId));
+    return scanReply(m.mes, previousReplyText(mesId), previousUserText(mesId));
 }
 
 /**

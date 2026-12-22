@@ -38,7 +38,7 @@ export function decompose(ch) {
     return { cho: Math.floor(i / (NJUNG * NJONG)), jung: Math.floor(i / NJONG) % NJUNG, jong: i % NJONG };
 }
 
-function compose({ cho, jung, jong }) {
+export function compose({ cho, jung, jong }) {
     return String.fromCharCode(SBASE + (cho * NJUNG + jung) * NJONG + jong);
 }
 
@@ -47,6 +47,9 @@ export function onsetOf(ch) {
     const d = decompose(ch);
     return d ? CHO[d.cho] : '';
 }
+
+// Josa, longest first so 에서 is tried before 에 (the ban checker and the repeat breaker strip these)
+export const KO_PARTICLES = ['으로서', '으로써', '이라도', '에게서', '한테서', '께서', '에서', '으로', '이나', '이랑', '처럼', '에게', '한테', '까지', '부터', '보다', '마저', '조차', '이며', '이고', '은', '는', '이', '가', '을', '를', '도', '만', '의', '에', '과', '와', '로', '나', '랑', '야', '아'];
 
 // Endings that can follow a stem inside a listed word (찢어발기는, 전가시키려); stripped to reach the stem.
 const KO_TAIL_ENDINGS = new Set(['는', '고', '며', '려', '게', '니', '면', '지', '던', '다']);

@@ -82,6 +82,7 @@ export const state = {
     sidePrompts: new Set(), // system prompts of our own side generations in flight
     lastGenType: null,
     promptStats: null, // v2.2.1: how much recent chat the last assembled Lemona prompt carried
+    habitsDropped: 0, // v2.3: AI habits dropped because recent replies no longer show them
 };
 
 export function ctx() {

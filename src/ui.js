@@ -11,9 +11,9 @@ import { emptyMember, KIND_LABELS, KIND_SHORT, KINDS, MEMBER_FIELDS } from './ca
 import { analyzeChatEvolution, analyzeCurrentCharacter, buildInsightPrompt, deleteChatProfile, deleteProfile, emptyPair, emptyRelation, isLongChatOnCard, LAYER_FIELDS, loadChatProfile, loadProfile, normalizeProfile, saveChatProfile, saveProfile, storyLength } from './insight.js';
 import { readMvuState } from './mvu.js';
 import { applyCharacterToggles, clearTogglesForCharacter, currentModelName, describeChanges, detectLemona, FLAG_LABELS, healthCheck, inactiveReason, isActive, MODEL_FAMILIES, MODEL_LABEL, MODEL_NAME, modelFamily, modelTitle, modelToggleIds, readToggles, REASONING_LEVELS, REASONING_MODEL_DEFAULT, REASONING_RECOMMENDED, reasoningLabel, reasoningPick, reasoningReach, recommendationChanges, saveTogglesForCharacter, selectInGroup, setToggles } from './preset.js';
-import { analyzeHabits, detectRepeats, getHabits, setHabits } from './repeat.js';
+import { analyzeHabits, detectRepeats, getHabits, pruneHabits, setHabits } from './repeat.js';
 
-const VERSION = '2.2.2';
+const VERSION = '2.3.0';
 
 // ================================================================ small building blocks
 
@@ -803,7 +803,7 @@ export async function openBanReport(mesId) {
     const body = scan.issues.length
         ? `<div class="lmc-tags">${summary}</div>
            <ul class="lmc-issues">${rows}</ul>
-           <p class="lmc-hint">기준은 지금 프리셋의 「🚫 금지단어」와 켜 둔 🌐 언어 · 🇺🇸🇯🇵🇨🇳 클리셰 토글이에요. 뻔한 표현은 한 답에 1개까지 괜찮아요. 소유 표현은 사물 얘기일 수도 있어서 표시만 하고 고치지 않아요.</p>`
+           <p class="lmc-hint">기준은 지금 프리셋의 「🚫 금지단어」와 켜 둔 🌐 언어 · 🇺🇸🇯🇵🇨🇳 클리셰 토글이에요. 뻔한 표현은 한 답에 1개까지 괜찮아요. 소유 표현은 사물 얘기일 수도 있어서, 양자택일 질문 · 유저 말 되받기는 일부러 쓴 것일 수도 있어서 표시만 하고 고치지 않아요.</p>`
         : '<div class="lmc-empty-big"><span class="lmc-slice" aria-hidden="true"></span><p>이 답은 깨끗해요!</p></div>';
     const result = await new Popup(popupFrame('금지어 검사', `#${mesId} 답변`, body, 'lmc-report'), POPUP_TYPE.TEXT, '', {
         wide: true,
@@ -1205,15 +1205,18 @@ export function updateStatus() {
     busyBtn('#lmc_habits_ai', 'habits', 'AI로 버릇 찾기', '찾는 중…');
 
     const repeats = s.repeat_enabled && cur ? detectRepeats() : [];
+    if (cur) pruneHabits();
     const habits = cur ? getHabits() : [];
+    const REPEAT_TAG = { opening: '첫 문장', closing: '끝 문장', question: '끝맺음' };
     const rows = [
         ...habits.map(
             (h, i) =>
                 `<div class="lmc-item"><span class="lmc-tag lmc-tag-ai">AI 버릇</span><span class="lmc-item-text">${esc(h.habit)}${h.example ? `<small>“${esc(h.example)}”</small>` : ''}</span><button type="button" class="lmc-icon-btn" title="지우기" aria-label="이 버릇 지우기" data-del-habit="${i}"><i class="fa-solid fa-xmark"></i></button></div>`,
         ),
-        ...repeats.map(r => `<div class="lmc-item"><span class="lmc-tag">${r.kind === 'opening' ? '첫 문장' : `${r.count}회`}</span><span class="lmc-item-text">${esc(r.phrase)}</span></div>`),
+        ...repeats.map(r => `<div class="lmc-item"><span class="lmc-tag">${REPEAT_TAG[r.kind] ?? `${r.count}회`}</span><span class="lmc-item-text">${esc(r.phrase)}</span></div>`),
     ];
-    $('#lmc_repeat_list').html(rows.length ? `<div class="lmc-list-head">다음 답에서 피할 것</div>${rows.join('')}` : '<p class="lmc-empty">지금은 피할 반복이 없어요.</p>');
+    const dropped = state.habitsDropped ? `<p class="lmc-hint">최근 답에 더는 안 보여서 AI 버릇 ${state.habitsDropped}개를 뺐어요.</p>` : '';
+    $('#lmc_repeat_list').html((rows.length ? `<div class="lmc-list-head">다음 답에서 피할 것</div>${rows.join('')}` : '<p class="lmc-empty">지금은 피할 반복이 없어요.</p>') + dropped);
 }
 
 export function mountSettings() {

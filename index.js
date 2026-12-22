@@ -5,8 +5,9 @@
  * 2. MVU: stat_data.캐해 dynamic layer (mask crack, per-pair lean)
  * 3. 토글 도우미: 택1 groups, health check, per-character toggle sets, analysis-based recommendations,
  *    🔷 Argon / 🔶 Carbon / 🟣 Neon / ⚪ Hydrogen / 🎈 Helium following the connected model, thinking level per model
- * 4. 금지어 검수: live 「🚫 금지단어」 rules, highlight, AI fix with undo
- * 5. 반복 끊기: chat-specific breaker note built from recurring phrases and AI-found habits
+ * 4. 금지어 검수: live 「🚫 금지단어」 rules, highlight, AI fix with undo; A-or-B questions and echoes shown only
+ * 5. 반복 끊기: chat-specific breaker note built from recurring phrases, openings, closings and AI-found habits
+ *    (words folded per language, characters for Chinese and Japanese; old habits retire on their own)
  *
  * UI text is Korean; every string the model reads is English.
  */
@@ -111,6 +112,7 @@ function registerCommand() {
 }
 
 async function onChatChanged() {
+    state.habitsDropped = 0;
     await ensureFullCharacter();
     detectLemona();
     if (isActive() && getSettings().toggles_auto_apply && currentCharacter()) {

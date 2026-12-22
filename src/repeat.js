@@ -1,12 +1,26 @@
 // Repetition breaker: finds phrases recent replies keep leaning on and retires them for the next reply,
 // in the same spirit as Lemona's 「🧹 반복 끊기」 entry but built from this chat.
+//
+// v2.3: one reinforcing loop starts with a single repeat (Xu et al., "Learning to Break the Loop", NeurIPS
+// 2022), so the same move is caught across its surface forms:
+//   Korean   — particles stripped, predicates reduced to their stem (올렸다 / 올리며 → 올리다)
+//   English  — inflections folded (smirked / smirking → smirk)
+//   Japanese / Chinese — no spaces, so character n-grams (as in character-level metrics for Japanese,
+//              arXiv 2502.09316), katakana folded to hiragana and traditional to simplified
+// Phrases the card itself gives (a catchphrase in the description or the greeting) are the character's
+// voice, not a habit, and are left out. Openings and closings are compared as well as phrases, since a
+// repeated sentence shape is a habit even when the words change (Shaib et al., EMNLP 2024).
 
 import { sideGenerate } from './api.js';
-import { chatIdentity, cleanText, ctx, extractJson, getMeta, getSettings, guarded, maskNonStory, recentReplies, saveMeta, toast } from './core.js';
+import { chatIdentity, cleanText, ctx, currentCharacter, extractJson, getMeta, getSettings, guarded, maskNonStory, recentReplies, saveMeta, state, toast } from './core.js';
+import { compose, decompose, isHangulSyllable, kanaFold, KO_PARTICLES, scriptOf, toSimplified } from './lang.js';
 
-const PARTICLES = ['으로', '에게', '한테', '까지', '부터', '처럼', '은', '는', '이', '가', '을', '를', '도', '만', '의', '에', '과', '와', '로'];
+// Josa that are also verb endings (보이며, 웃으나, 좋아) are left to the predicate rule
+const PARTICLES = KO_PARTICLES.filter(p => !['이며', '이고', '이나', '나', '야', '아'].includes(p));
 const STOP = new Set(
     (`그 그는 그가 그의 그를 그녀 그녀는 그녀가 그녀의 그녀를 그들 이 저 것 수 듯 때 더 좀 안 못 또 다시 다 잘 왜 뭐 네 응 아 어 음 그래 그냥 정말 너무 아주 조금 이미 아직 그리고 하지만 그런데 그러나 그래서 있었다 없었다 했다 했고 하는 하고 있는 있던 없는 같은 같았다 같이 위해 대해 통해 보다 보며 듯이 것이다 것이었다 거였다 말했다 물었다 대답했다 ` +
+        // v2.3: the same grammar words after stem folding (했다 → 하다)
+        `하다 있다 없다 같다 되다 않다 싶다 주다 지다 말다 말하다 묻다 대답하다 그러다 이다 아니다 ` +
         // English function words: grammar every reply needs ("could have", "had been", "did not") is never a habit
         `the a an and or but nor so yet for of to in on at by with from into onto upon about over under after before since until than as like off out up down through across against between without within around
         i me my mine myself you your yours yourself he him his himself she her hers herself it its itself we us our ours ourselves they them their theirs themselves one ones
@@ -16,79 +30,203 @@ const STOP = new Set(
         said says say asked ask told tell looked look went go got get made make let back again away once`).split(/\s+/).filter(Boolean),
 );
 
-function normalizeToken(tok) {
-    let t = tok;
-    for (const p of PARTICLES) {
-        if (t.length > p.length + 1 && t.endsWith(p)) {
-            t = t.slice(0, -p.length);
-            break;
+// ---------------------------------------------------------------- folding words to a shared form
+
+// Endings after a predicate stem (two syllables first, then one; a two-syllable word only takes the safe ones,
+// so nouns such as 바다 or 모자 keep their last syllable)
+const KO_END2 = ['면서', '지만', '는데', '도록', '려고', '다가', '더니', '듯이'];
+const KO_END1 = new Set(['다', '며', '고', '서', '게', '는', '니', '면', '지', '던', '자', '듯', '채']);
+const KO_END1_SHORT = new Set(['고', '며', '게', '지', '면', '서']);
+// Vowels that only appear contracted with the past -었/-였: 렸 → 리, 봤 → 보, 줬 → 주, 했 → 하
+const UNCONTRACT = { 6: 20, 9: 8, 14: 13, 1: 0 };
+const JONG_SS = 20; // ㅆ
+const LINK_VOWELS = new Set([0, 4, 6, 18]); // 아 어 여 으 (no final): 웃으며, 지어
+
+/** A Korean word folded to its noun or predicate stem (입꼬리를 → 입꼬리, 올렸다 → 올리다). */
+export function koFold(tok) {
+    const syl = [...tok];
+    if (!syl.length || !syl.every(isHangulSyllable)) return tok;
+    for (const p of PARTICLES) if (tok.length > p.length + 1 && tok.endsWith(p)) return tok.slice(0, -p.length);
+    let stem;
+    if (syl.length >= 3 && KO_END2.some(e => tok.endsWith(e))) stem = syl.slice(0, -2);
+    else if (syl.length >= 3 && KO_END1.has(syl.at(-1))) stem = syl.slice(0, -1);
+    else if (syl.length === 2 && KO_END1_SHORT.has(syl[1])) stem = syl.slice(0, -1);
+    else if (syl.length === 2 && syl[1] === '다' && decompose(syl[0]).jong === JONG_SS) stem = syl.slice(0, -1); // 봤다, 했다 (바다 has no past ㅆ)
+    else return tok;
+    const d = decompose(stem.at(-1));
+    if (d.jong === JONG_SS) {
+        if (stem.length >= 2 && d.cho === 11 && [0, 4, 6].includes(d.jung)) stem = stem.slice(0, -1); // 웃었 → 웃
+        else stem[stem.length - 1] = compose({ cho: d.cho, jung: UNCONTRACT[d.jung] ?? d.jung, jong: 0 }); // 올렸 → 올리, 갔 → 가
+    } else if (stem.length >= 2 && d.cho === 11 && d.jong === 0 && LINK_VOWELS.has(d.jung)) {
+        stem = stem.slice(0, -1); // 웃으 → 웃
+    }
+    return `${stem.join('')}다`;
+}
+
+/** An English word folded to a rough stem (smiled / smiling / smiles → smil, tugged → tug). */
+export function enFold(word) {
+    const w = word.toLowerCase();
+    let s = w;
+    if (s.length > 5 && s.endsWith('ing')) s = s.slice(0, -3);
+    else if (s.length > 4 && s.endsWith('ied')) s = `${s.slice(0, -3)}y`;
+    else if (s.length > 4 && s.endsWith('ed')) s = s.slice(0, -2);
+    else if (s.length > 4 && s.endsWith('ies')) s = `${s.slice(0, -3)}y`;
+    else if (s.length > 3 && s.endsWith('s') && !/(?:ss|us|is)$/.test(s)) s = s.slice(0, -1);
+    if (s !== w && /([bdgklmnprt])\1$/.test(s)) s = s.slice(0, -1);
+    if (s.length > 3 && s.endsWith('e')) s = s.slice(0, -1);
+    return s;
+}
+
+// Characters that are grammar, not content, in Chinese and Japanese (pronouns, particles, aspect markers)
+const ZH_FUNC = new Set([...'的了是在着地得一不他她它我你们这那就也都和与把被说道过个上下来去有没很还又么吗呢吧啊里自己']);
+const JA_PRON = /彼女|彼ら|彼|私|俺|僕|あなた|君/g;
+const SENT_END = /[.!?…。！？\n]/;
+
+function isCjkText(text) {
+    let cjk = 0;
+    let letters = 0;
+    for (const ch of text) {
+        const s = scriptOf(ch);
+        if (!s) continue;
+        letters++;
+        if (s === 'han' || s === 'kana') cjk++;
+    }
+    return letters > 0 && cjk * 2 > letters;
+}
+
+/**
+ * The units a reply is compared in: words (Korean, English, …) or characters (Chinese, Japanese).
+ * Each unit: { raw, norm, content, cut } where `cut` marks a sentence break before it.
+ */
+function unitsOf(text, names = new Set()) {
+    const t = maskNonStory(text, { blocks: true });
+    if (isCjkText(t)) {
+        const out = [];
+        let cut = false;
+        for (const ch of t.replace(JA_PRON, m => '\u3000'.repeat(m.length))) {
+            const s = scriptOf(ch);
+            if (!s && !/\p{N}/u.test(ch)) {
+                if (SENT_END.test(ch) || /[、，,；;：:「」『』"“”]/.test(ch)) cut = true;
+                continue;
+            }
+            const norm = toSimplified(kanaFold(ch));
+            const content = (s === 'han' && !ZH_FUNC.has(norm)) || /[ァ-ヺー]/.test(ch);
+            out.push({ raw: ch, norm, content, cut });
+            cut = false;
+        }
+        return { cjk: true, units: out };
+    }
+    const units = [...t.matchAll(/[\p{L}\p{N}]+(?:['’][\p{L}]+)?/gu)].map(m => {
+        const raw = m[0];
+        const low = raw.toLowerCase();
+        const norm = /[가-힣]/.test(raw) ? koFold(raw) : /[a-z]/i.test(raw) ? enFold(raw) : low;
+        const content = norm.length >= 2 && !STOP.has(low) && !STOP.has(norm) && !names.has(low) && !names.has(norm);
+        return { raw, norm, content, cut: false };
+    });
+    return { cjk: false, units };
+}
+
+const RANGE = { false: [2, 4], true: [4, 6] }; // words, characters
+const joinKey = (win, cjk) => win.map(u => u.norm).join(cjk ? '' : ' ');
+const joinRaw = (win, cjk) => win.map(u => u.raw).join(cjk ? '' : ' ');
+
+/** n-gram windows worth counting: at least two content units, a content unit at one end, no sentence break inside. */
+function* windows({ cjk, units }) {
+    const [lo, hi] = RANGE[cjk];
+    for (let n = lo; n <= hi; n++) {
+        for (let i = 0; i + n <= units.length; i++) {
+            const win = units.slice(i, i + n);
+            if (win.slice(1).some(u => u.cut)) continue;
+            if (win.filter(u => u.content).length < 2) continue;
+            if (!win[0].content && !win[n - 1].content) continue;
+            yield { i, n, win, key: joinKey(win, cjk) };
         }
     }
-    return t.toLowerCase();
 }
 
-function tokensOf(text) {
-    return [...maskNonStory(text, { blocks: true }).matchAll(/[\p{L}\p{N}]+/gu)].map(m => ({ raw: m[0], norm: normalizeToken(m[0]) }));
+function nameSet() {
+    const c = ctx();
+    return new Set([c.name1, c.name2].filter(Boolean).flatMap(n => String(n).split(/\s+/)).map(n => toSimplified(kanaFold(n)).toLowerCase()));
 }
 
-function firstSentence(text) {
-    const s = maskNonStory(text, { blocks: true }).trim().split(/(?<=[.!?…。])\s|\n/)[0] ?? '';
-    return s.trim();
+// Card text the phrases are checked against, cached per card
+let cardCache = { sig: '', keys: new Set() };
+function cardKeys(names) {
+    const char = currentCharacter()?.char;
+    if (!char) return new Set();
+    const d = char.data ?? {};
+    const text = [d.description ?? char.description, d.personality ?? char.personality, d.first_mes ?? char.first_mes, d.mes_example ?? char.mes_example].filter(Boolean).join('\n');
+    const sig = `${char.avatar ?? char.name}\u0000${text.length}`;
+    if (cardCache.sig !== sig) {
+        const keys = new Set();
+        for (const part of text.split(/\n{2,}/)) for (const w of windows(unitsOf(part, names))) keys.add(w.key);
+        cardCache = { sig, keys };
+    }
+    return cardCache.keys;
+}
+
+/** Sentences of a reply as unit lists (for openings and closings). */
+function sentencesOf(text, names) {
+    const t = maskNonStory(text, { blocks: true }).trim();
+    return t.split(/(?<=[.!?…。！？])\s*|\n+/).map(s => s.trim()).filter(s => /[\p{L}\p{N}]/u.test(s)).map(s => ({ text: s, ...unitsOf(s, names) }));
+}
+
+function edgeKey(sentence) {
+    if (!sentence) return '';
+    const content = sentence.units.filter(u => u.content);
+    if (sentence.cjk) return content.length >= 3 ? content.slice(0, 3).map(u => u.norm).join('') : '';
+    return content.length >= 2 ? content.slice(0, 2).map(u => u.norm).join(' ') : '';
+}
+
+function closingKey(sentence) {
+    if (!sentence) return '';
+    const content = sentence.units.filter(u => u.content);
+    if (sentence.cjk) return content.length >= 3 ? content.slice(-3).map(u => u.norm).join('') : '';
+    return content.length >= 2 ? content.slice(-2).map(u => u.norm).join(' ') : '';
 }
 
 /**
  * Local, free detection over the last N replies.
- * @returns {{ phrase:string, count:number, kind:'phrase'|'opening' }[]}
+ * @returns {{ phrase:string, count:number, kind:'phrase'|'opening'|'closing'|'question' }[]}
  */
 export function detectRepeats() {
     const s = getSettings();
     const replies = recentReplies(Number(s.repeat_window) || 6);
     if (replies.length < 3) return [];
     const minCount = Math.min(Number(s.repeat_min_count) || 3, replies.length);
-    const c = ctx();
-    const names = new Set([c.name1, c.name2].filter(Boolean).flatMap(n => String(n).split(/\s+/)).map(n => n.toLowerCase()));
-    const isContent = t => t.norm.length >= 2 && !STOP.has(t.norm) && !names.has(t.norm);
+    const names = nameSet();
+    const fromCard = cardKeys(names);
+    const touchesName = key => [...names].some(n => n.length >= 2 && (key.includes(n) || n.includes(key)));
 
-    const df = new Map(); // key -> { count, sample }
-    for (const r of replies) {
-        const toks = tokensOf(r.text);
+    const parsed = replies.map(r => unitsOf(r.text, names));
+    const df = new Map(); // key -> replies containing it
+    for (const p of parsed) {
         const seen = new Set();
-        for (let n = 2; n <= 4; n++) {
-            for (let i = 0; i + n <= toks.length; i++) {
-                const win = toks.slice(i, i + n);
-                if (win.filter(isContent).length < 2) continue;
-                if (!isContent(win[0]) && !isContent(win[n - 1])) continue;
-                const key = win.map(t => t.norm).join(' ');
-                if (seen.has(key)) continue;
-                seen.add(key);
-                const e = df.get(key) ?? { count: 0, sample: win.map(t => t.raw).join(' '), n };
-                e.count++;
-                df.set(key, e);
-            }
+        for (const w of windows(p)) {
+            if (seen.has(w.key)) continue;
+            seen.add(w.key);
+            df.set(w.key, (df.get(w.key) ?? 0) + 1);
         }
     }
-    const frequent = new Set([...df.entries()].filter(([, e]) => e.count >= minCount).map(([k]) => k));
+    const frequent = new Set([...df.entries()].filter(([k, n]) => n >= minCount && !fromCard.has(k) && !touchesName(k)).map(([k]) => k));
 
     // merge overlapping frequent n-grams into maximal runs, so one repeated sentence is reported once
     const runs = new Map(); // normalized run -> { sample, replies:Set }
-    replies.forEach((r, ri) => {
-        const toks = tokensOf(r.text);
-        const covered = new Array(toks.length).fill(false);
-        for (let n = 2; n <= 4; n++) {
-            for (let i = 0; i + n <= toks.length; i++) {
-                if (frequent.has(toks.slice(i, i + n).map(t => t.norm).join(' '))) covered.fill(true, i, i + n);
-            }
-        }
-        for (let i = 0; i < toks.length; ) {
+    parsed.forEach((p, ri) => {
+        const { units, cjk } = p;
+        const covered = new Array(units.length).fill(false);
+        for (const w of windows(p)) if (frequent.has(w.key)) covered.fill(true, w.i, w.i + w.n);
+        const cap = cjk ? 12 : 8;
+        for (let i = 0; i < units.length; ) {
             if (!covered[i]) {
                 i++;
                 continue;
             }
-            let j = i;
-            while (j < toks.length && covered[j]) j++;
-            const span = toks.slice(i, Math.min(j, i + 8));
-            const key = span.map(t => t.norm).join(' ');
-            const e = runs.get(key) ?? { sample: span.map(t => t.raw).join(' ') + (j - i > 8 ? ' …' : ''), replies: new Set() };
+            let j = i + 1;
+            while (j < units.length && covered[j] && !units[j].cut) j++;
+            const span = units.slice(i, Math.min(j, i + cap));
+            const key = joinKey(span, cjk);
+            const e = runs.get(key) ?? { sample: joinRaw(span, cjk) + (j - i > cap ? ' …' : ''), replies: new Set() };
             e.replies.add(ri);
             runs.set(key, e);
             i = j;
@@ -100,17 +238,25 @@ export function detectRepeats() {
 
     const out = found.map(e => ({ phrase: e.sample, count: e.count, kind: 'phrase' }));
 
-    // repeated openings: same first two content words
-    const openings = new Map();
-    for (const r of replies) {
-        const toks = tokensOf(firstSentence(r.text)).filter(isContent).slice(0, 2);
-        if (toks.length < 2) continue;
-        const key = toks.map(t => t.norm).join(' ');
-        const e = openings.get(key) ?? { count: 0, sample: firstSentence(r.text).slice(0, 40) };
-        e.count++;
-        openings.set(key, e);
-    }
-    for (const [, e] of openings) if (e.count >= minCount) out.unshift({ phrase: e.sample, count: e.count, kind: 'opening' });
+    // repeated openings and closings: the same first / last content words
+    const edges = replies.map(r => sentencesOf(r.text, names));
+    const tally = (pick, kind) => {
+        const m = new Map();
+        for (const sents of edges) {
+            const sent = pick(sents);
+            const key = kind === 'opening' ? edgeKey(sent) : closingKey(sent);
+            if (!key) continue;
+            const e = m.get(key) ?? { count: 0, sample: sent.text.slice(kind === 'opening' ? 0 : -40).slice(0, 40) };
+            e.count++;
+            m.set(key, e);
+        }
+        return [...m.values()].filter(e => e.count >= minCount).map(e => ({ phrase: e.sample, count: e.count, kind }));
+    };
+    const closings = tally(sents => sents.at(-1), 'closing');
+    // every one of the latest replies ends on a question (to {{user}}, usually)
+    const asks = edges.slice(-minCount).every(sents => /[?？]["'”’」』)\]]*$/.test(sents.at(-1)?.text ?? ''));
+    if (asks) closings.push({ phrase: '매번 질문으로 끝나요', count: minCount, kind: 'question' });
+    out.unshift(...tally(sents => sents[0], 'opening'), ...closings);
 
     return out.slice(0, Number(s.repeat_max_items) || 5);
 }
@@ -126,6 +272,55 @@ export function setHabits(list) {
     getMeta().habits = list.slice(0, 5);
     saveMeta();
     document.dispatchEvent(new CustomEvent('lemona:habits'));
+}
+
+/** True when a reply still shows the habit's example (half of its word pairs or character runs). */
+function exampleSeen(example, replies, names) {
+    const ex = unitsOf(example, names);
+    const keys = new Set([...windows(ex)].filter(w => w.n === RANGE[ex.cjk][0]).map(w => w.key));
+    if (!keys.size) for (const u of ex.units) if (u.content) keys.add(u.norm);
+    if (!keys.size) return true; // nothing to look for: keep it
+    const need = Math.max(1, Math.ceil(keys.size / 2));
+    return replies.some(r => {
+        const p = unitsOf(r.text, names);
+        const have = new Set([...windows(p)].map(w => w.key));
+        for (const u of p.units) have.add(u.norm);
+        let hit = 0;
+        for (const k of keys) if (have.has(k)) hit++;
+        return hit >= need;
+    });
+}
+
+/**
+ * v2.3: a habit found long ago stops being sent once recent replies no longer show it, so an old
+ * habit does not keep narrowing the writing. Habits get a grace period of one window after they are found.
+ * @returns {number} how many were dropped
+ */
+export function pruneHabits() {
+    const list = getHabits();
+    if (!list.length) return 0;
+    const now = ctx().chat?.length ?? 0;
+    const win = Math.max(6, Number(getSettings().repeat_window) || 6);
+    let changed = false;
+    const replies = recentReplies(win);
+    const names = nameSet();
+    const keep = list.filter(h => {
+        if (typeof h.at !== 'number') {
+            h.at = now; // saved before v2.3: start counting from here
+            changed = true;
+            return true;
+        }
+        if (now - h.at < win * 2) return true;
+        return !!h.example && exampleSeen(h.example, replies, names);
+    });
+    const dropped = list.length - keep.length;
+    if (dropped) {
+        state.habitsDropped = (state.habitsDropped ?? 0) + dropped;
+        setHabits(keep);
+    } else if (changed) {
+        saveMeta();
+    }
+    return dropped;
 }
 
 const HABIT_SYSTEM = [
@@ -156,8 +351,9 @@ export async function analyzeHabits() {
             }
             const parsed = extractJson(reply);
             const habits = (Array.isArray(parsed?.habits) ? parsed.habits : [])
-                .map(h => ({ habit: cleanText(h?.habit, 200), example: cleanText(h?.example, 80) }))
+                .map(h => ({ habit: cleanText(h?.habit, 200), example: cleanText(h?.example, 80), at: ctx().chat?.length ?? 0 }))
                 .filter(h => h.habit);
+            state.habitsDropped = 0;
             setHabits(habits);
             toast(habits.length ? 'success' : 'info', habits.length ? `버릇 ${habits.length}개를 찾았어요. 다음 답변부터 피하게 할게요.` : '뚜렷한 버릇이 없어요.');
             return habits;
@@ -173,13 +369,18 @@ export function buildBreakerNote(repeats, habits) {
     if (!repeats.length && !habits.length) return '';
     // v2.0: a list and one line. Voice, overcorrection and the rest are already the preset's rules
     // (🎲, 🚫, 🧹), and Carbon over-weighs whatever is said twice.
+    // v2.3: a habit is sent as its description only. Quoting the example puts the very words back in
+    // front of the model (Castricato et al., "Suppressing Pink Elephants", 2024).
     const lines = ['[This reply only: recent replies keep reusing these. Use other wording or another beat for them, and never mention this.'];
     let n = 1;
-    for (const h of habits) lines.push(`${n++}. ${h.habit}${h.example ? ` (e.g. "${h.example}")` : ''}`);
+    for (const h of habits) lines.push(`${n++}. ${h.habit}`);
     const phrases = repeats.filter(r => r.kind === 'phrase').map(r => `"${r.phrase}"`);
     if (phrases.length) lines.push(`${n++}. Wordings: ${phrases.join(', ')}`);
     const opening = repeats.find(r => r.kind === 'opening');
     if (opening) lines.push(`${n++}. The same opening as before (e.g. "${opening.phrase}")`);
+    const closing = repeats.find(r => r.kind === 'closing');
+    if (closing) lines.push(`${n++}. The same closing as before (e.g. "${closing.phrase}")`);
+    if (repeats.some(r => r.kind === 'question')) lines.push(`${n++}. Ending the reply on a question again`);
     lines[lines.length - 1] += ']';
     return lines.join('\n');
 }
