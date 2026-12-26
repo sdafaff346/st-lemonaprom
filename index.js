@@ -20,7 +20,7 @@ import { buildInsightPrompt } from './src/insight.js';
 import { readMvuState, watchForMvu } from './src/mvu.js';
 import { applyThinkingLevel, applyTogglesForChat, detectLemona, healthCheck, inactiveReason, isActive, rememberBaseline } from './src/preset.js';
 import { analyzeHabits } from './src/repeat.js';
-import { addMenuButtons, applyActiveState, lastReplyId, mountSettings, openBanReport, openEditor, openToggles, runAnalysis, runChatAnalysis, setPower, syncActiveState, updateStatus } from './src/ui.js';
+import { addMenuButtons, applyActiveState, lastReplyId, mountSettings, openBanReport, openEditor, openMigrate, openToggles, reviewFixes, runAnalysis, runChatAnalysis, setPower, syncActiveState, updateStatus } from './src/ui.js';
 
 function decorate(mesId) {
     decorateMessage(Number(mesId), openBanReport);
@@ -74,7 +74,7 @@ function registerCommand() {
                         if (target >= 0) await openBanReport(target);
                         break;
                     case 'fix':
-                        if (target >= 0) await fixMessage(target);
+                        if (target >= 0) await fixMessage(target, { review: reviewFixes });
                         break;
                     case 'habits':
                         await analyzeHabits();
@@ -210,6 +210,7 @@ function init() {
     document.addEventListener('lemona:busy', updateStatus);
     document.addEventListener('lemona:toggles', updateStatus);
     document.addEventListener('lemona:habits', updateStatus);
+    document.addEventListener('lemona:migrate', () => openMigrate());
 
     watchForMvu(() => {
         refreshInjection();

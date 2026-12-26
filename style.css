@@ -1030,6 +1030,124 @@
     background: #f1ede0;
 }
 
+/* v2.4: moving an older toggle set, picking rewrites, words to leave alone */
+.lmc-ui .lmc-stale {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 11px;
+    margin: 6px 0 8px;
+    font-size: 13px;
+    line-height: 1.5;
+    background: var(--lmc-lemon-2);
+    border-radius: 12px;
+}
+.lmc-ui .lmc-stale > span {
+    flex: 1 1 180px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.lmc-ui .lmc-move {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    margin: 8px 0;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+}
+.lmc-ui .lmc-notes {
+    padding-left: 18px;
+    margin: 0;
+    font-size: 12.5px;
+    line-height: 1.6;
+    color: var(--lmc-ink-2);
+}
+.lmc-ui .lmc-fix {
+    display: block;
+    padding: 9px 11px;
+    margin: 0 0 8px;
+    background: var(--lmc-paper);
+    border: 1px solid var(--lmc-line);
+    border-radius: 12px;
+    cursor: pointer;
+}
+.lmc-ui .lmc-fix-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 28px;
+    font-size: 12.5px;
+    color: var(--lmc-rose-2);
+}
+.lmc-ui .lmc-fix-line {
+    display: flex;
+    gap: 8px;
+    padding: 6px 9px;
+    margin-top: 5px;
+    font-size: 13.5px;
+    line-height: 1.6;
+    border-radius: 8px;
+}
+.lmc-ui .lmc-fix-line > span {
+    flex: 1;
+    min-width: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.lmc-ui .lmc-fix-line small {
+    flex: none;
+    font-size: 12px;
+    font-weight: 700;
+}
+.lmc-ui .lmc-fix-line.is-before {
+    color: var(--lmc-ink-2);
+    background: #f1ede0;
+}
+.lmc-ui .lmc-fix-line.is-after {
+    color: var(--lmc-ink);
+    background: var(--lmc-leaf-3);
+}
+.lmc-ui .lmc-fix:has(input:not(:checked)) .lmc-fix-line.is-after {
+    opacity: 0.45;
+}
+.lmc-ui .lmc-skip-btn {
+    min-height: 30px;
+    padding: 3px 11px;
+    margin-left: auto;
+    font: inherit;
+    font-size: 12px;
+    color: var(--lmc-ink-2);
+    white-space: nowrap;
+    background: var(--lmc-lemon-3);
+    border: 1px solid var(--lmc-line);
+    border-radius: 999px;
+    cursor: pointer;
+}
+.lmc-ui .lmc-skips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.lmc-ui .lmc-skip {
+    min-height: 32px;
+    max-width: 100%;
+    padding: 4px 12px;
+    font: inherit;
+    font-size: 13px;
+    color: var(--lmc-ink);
+    overflow-wrap: anywhere;
+    background: var(--lmc-lemon-3);
+    border: 1px solid var(--lmc-line);
+    border-radius: 999px;
+    cursor: pointer;
+}
+.lmc-ui .lmc-skip-btn:hover,
+.lmc-ui .lmc-skip:hover {
+    background: var(--lmc-lemon-2);
+}
+
 /* prompt preview */
 .lmc-ui .lmc-preview {
     margin-top: 10px;

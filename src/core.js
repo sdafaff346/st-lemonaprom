@@ -67,6 +67,7 @@ export const defaultSettings = Object.freeze({
     bans_enabled: true,
     bans_highlight: true,
     bans_auto_fix: false,
+    bans_skip: [], // v2.4: words the user told the checker to leave alone (the rule's word, e.g. 미세)
 
     // repetition
     repeat_enabled: false, // v2.0: opt-in; it adds a note to the prompt, and the preset has its own 🧹

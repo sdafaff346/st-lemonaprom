@@ -258,6 +258,9 @@ export function getRules() {
         rules.worn = pc.worn.flatMap(code => wornPatterns(code).map(p => ({ ...p, lang: code, re: code === 'ja' ? new RegExp(kanaFold(p.re.source), p.re.flags) : p.re })));
         cache = { key, rules };
     }
+    // v2.4: words the user told the checker to leave alone (never changes what the preset sends)
+    const skip = getSettings().bans_skip;
+    cache.rules.skip = new Set(Array.isArray(skip) ? skip : []);
     return cache.rules;
 }
 
@@ -337,7 +340,8 @@ function falseFriend(root, tok, next) {
  */
 export function findWords(text, rules = getRules()) {
     const norm = normaliseForScan(text);
-    return remapHits(findWordsIn(norm ? norm.text : text, rules), norm);
+    const hits = remapHits(findWordsIn(norm ? norm.text : text, rules), norm);
+    return rules.skip?.size ? hits.filter(h => !rules.skip.has(h.word)) : hits;
 }
 
 function findWordsIn(text, rules) {
@@ -552,6 +556,7 @@ export function scanReply(mes, prevMes = '', userMes = '') {
         const story = norm ? norm.text : masked;
         const hits = remapHits(scriptHits(story, maskDialogue(story), rules.lang), norm);
         for (const h of hits) {
+            if (rules.skip?.has(h.word)) continue;
             if (issues.some(i => h.index < i.index + i.length && i.index < h.index + h.length && i.type !== 'structure')) continue;
             issues.push({ type: 'script', word: h.word, note: h.glued ? '한 단어에 다른 문자가 섞임' : '서술에 다른 언어 글자', index: h.index, length: h.length, text: mes.slice(h.index, h.index + h.length) });
         }
@@ -596,6 +601,21 @@ export function maskDialogue(text) {
 /** Issues the fixer should rewrite (possessive hits are often about objects, so they are only shown). */
 export function fixableIssues(issues) {
     return issues.filter(i => i.type !== 'possessive' && !i.showOnly);
+}
+
+/** Issues about one word, which the user can tell the checker to leave alone (structures are not words). */
+export function skippable(issue) {
+    return issue.type !== 'structure';
+}
+
+export function skipWord(word) {
+    const s = getSettings();
+    s.bans_skip = [...new Set([...(Array.isArray(s.bans_skip) ? s.bans_skip : []), String(word)])];
+}
+
+export function unskipWord(word) {
+    const s = getSettings();
+    s.bans_skip = (Array.isArray(s.bans_skip) ? s.bans_skip : []).filter(w => w !== word);
 }
 
 // ---------------------------------------------------------------- v2.3: A-or-B questions, echoes
@@ -860,29 +880,79 @@ function readFixes(parsed) {
     return out;
 }
 
-/** One rewrite round over `text`; returns the new text and how many sentences changed. */
-async function fixRound(text, prev, retry) {
+/**
+ * A reply as pieces { orig, text, why }: untouched text has orig === text, a rewritten sentence keeps what
+ * it replaced, so each rewrite can be shown next to its original and taken or left on its own.
+ */
+function replaceIn(pieces, start, end, next, why) {
+    const out = [];
+    let merged = null;
+    let at = 0;
+    for (const p of pieces) {
+        const a = Math.max(start - at, 0);
+        const b = Math.min(end - at, p.text.length);
+        at += p.text.length;
+        if (b <= a) {
+            out.push(p);
+            continue;
+        }
+        if (!merged) merged = { orig: '', text: '', why: [] };
+        if (p.orig === p.text) {
+            // Untouched: only the sentence itself is taken out of it
+            if (a > 0) out.push({ orig: p.text.slice(0, a), text: p.text.slice(0, a), why: [] });
+            merged.orig += p.text.slice(a, b);
+        } else {
+            // Rewritten in an earlier round: whatever is left of it stays with its original
+            merged.orig += p.orig;
+            merged.text += p.text.slice(0, a);
+        }
+        if (!merged.placed) {
+            merged.text += next;
+            merged.placed = true;
+            out.push(merged);
+        }
+        merged.why = [...new Set([...merged.why, ...p.why, ...why])];
+        if (b < p.text.length) {
+            if (p.orig === p.text) out.push({ orig: p.text.slice(b), text: p.text.slice(b), why: [] });
+            else merged.text += p.text.slice(b);
+        }
+    }
+    return out;
+}
+
+const joined = pieces => pieces.map(p => p.text).join('');
+
+/** One rewrite round; returns the new pieces and how many sentences changed. */
+async function fixRound(pieces, prev, retry) {
+    const text = joined(pieces);
     const scan = scanReply(text, prev);
     const targets = problemSentences(text, scan);
-    if (!targets.length) return { text, applied: 0, targets: 0 };
+    if (!targets.length) return { pieces, applied: 0, targets: 0 };
     const story = maskNonStory(text).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 8000);
     const list = targets.map((t, i) => `${i + 1}. ${t.text}\n   problems: ${t.problems.join('; ')}`).join('\n');
     const again = retry ? '\n\nThese sentences were already rewritten once and still break the rules. Change the flagged words to different, plain words this time; a derived form of a banned root is still banned.' : '';
     const reply = await sideGenerate(fixSystemPrompt(getRules().raw, replyLanguage(story)), `<reply>\n${story}\n</reply>\n\n<sentences_to_fix>\n${list}\n</sentences_to_fix>${again}\n\nOutput the JSON object only.`);
     const byIndex = readFixes(extractJson(reply));
-    let out = text;
+    let out = pieces;
     let applied = 0;
     for (let k = targets.length - 1; k >= 0; k--) {
         const t = targets[k];
         const next = byIndex.get(k);
-        if (!next || next === t.text || out.slice(t.start, t.end) !== t.text) continue;
-        out = out.slice(0, t.start) + next + out.slice(t.end);
+        // From the last sentence back, so the ranges before it stay valid
+        if (!next || next === t.text) continue;
+        out = replaceIn(out, t.start, t.end, next, t.problems);
         applied++;
     }
-    return { text: out, applied, targets: targets.length };
+    return { pieces: out, applied, targets: targets.length };
 }
 
-export async function fixMessage(mesId) {
+/**
+ * Rewrites the sentences that break the rules.
+ * @param {number} mesId
+ * @param {{ review?: (edits: { before: string, after: string, why: string[] }[]) => Promise<Set<number>|null> }} [opts]
+ *   `review` shows the rewrites first and returns the ones to use (null = none). Without it they go straight in.
+ */
+export async function fixMessage(mesId, { review } = {}) {
     return guarded(`fix:${mesId}`, async () => {
         const c = ctx();
         const m = c.chat?.[mesId];
@@ -902,38 +972,59 @@ export async function fixMessage(mesId) {
         const chatAtStart = c.getCurrentChatId?.();
         const mesAtStart = m.mes;
         const prev = previousReplyText(mesId);
+        // False (with a notice) when the chat or the message is no longer the one the rewrite was made for
+        const stillHere = () => {
+            if (chatAtStart !== undefined && c.getCurrentChatId?.() !== chatAtStart) {
+                toast('warning', '고치는 동안 다른 채팅으로 옮겨서 적용하지 않았어요. 그 채팅으로 돌아가서 다시 눌러 주세요.', '레모나', { timeOut: 10000 });
+                return false;
+            }
+            if (c.chat?.[mesId] !== m || m.mes !== mesAtStart || stillGenerating(m)) {
+                toast('warning', '고치는 동안 메시지가 바뀌어서 적용하지 않았어요. 다시 눌러 주세요.', '레모나', { timeOut: 10000 });
+                return false;
+            }
+            return true;
+        };
         const pending = toast('info', `문장 ${first}개 고치는 중…`, '레모나', { timeOut: 0, extendedTimeOut: 0 });
         try {
             // A rewrite sometimes keeps the banned root in another form; one more round on just those
-            let mes = m.mes;
+            let pieces = [{ orig: m.mes, text: m.mes, why: [] }];
             let applied = 0;
             for (let round = 0; round < 2; round++) {
                 let r;
                 try {
-                    r = await fixRound(mes, prev, round > 0);
+                    r = await fixRound(pieces, prev, round > 0);
                 } catch (e) {
                     // The retry is a bonus: keep what the first round fixed
                     if (round === 0 || e?.name === 'CancelledError') throw e;
                     console.warn(LOG, 'second fix round failed', e);
                     break;
                 }
-                mes = r.text;
+                pieces = r.pieces;
                 applied += r.applied;
                 if (!r.targets) break;
                 if (c.getCurrentChatId?.() !== chatAtStart || m.mes !== mesAtStart) break;
             }
-            if (chatAtStart !== undefined && c.getCurrentChatId?.() !== chatAtStart) {
-                toast('warning', '고치는 동안 다른 채팅으로 옮겨서 적용하지 않았어요. 그 채팅으로 돌아가서 다시 눌러 주세요.', '레모나', { timeOut: 10000 });
-                return 0;
-            }
-            if (c.chat?.[mesId] !== m || m.mes !== mesAtStart || stillGenerating(m)) {
-                toast('warning', '고치는 동안 메시지가 바뀌어서 적용하지 않았어요. 다시 눌러 주세요.', '레모나', { timeOut: 10000 });
-                return 0;
-            }
-            if (!applied || mes === m.mes) {
+            if (!stillHere()) return 0;
+            const edits = pieces.filter(p => p.orig !== p.text);
+            if (!applied || !edits.length) {
                 toast('warning', 'AI가 문장을 그대로 돌려줬어요. 다시 눌러 보거나, 보조 API를 다른 모델로 바꿔 보세요.', '레모나', { timeOut: 10000 });
                 return 0;
             }
+            let used = edits.length;
+            if (review) {
+                toastr.clear(pending);
+                const take = await review(edits.map(p => ({ before: p.orig, after: p.text, why: p.why })));
+                if (!take?.size) {
+                    toast('info', '바꾸지 않았어요.');
+                    return 0;
+                }
+                if (!stillHere()) return 0;
+                edits.forEach((p, i) => {
+                    if (!take.has(i)) p.text = p.orig;
+                });
+                used = edits.filter((_, i) => take.has(i)).length;
+            }
+            const mes = joined(pieces);
             const owned = displayOwnedByOther(mesId);
             m.extra ??= {};
             // A second fix keeps the first original, so undo goes all the way back
@@ -954,9 +1045,9 @@ export async function fixMessage(mesId) {
             await c.saveChat();
             await c.eventSource.emit(c.event_types.MESSAGE_EDITED, mesId);
             const left = fixableIssues(scanMessage(mesId)?.issues ?? []).length;
-            toast(left ? 'warning' : 'success', left ? `고쳤어요. 아직 ${left}개가 남았어요. 한 번 더 누르면 남은 것만 고쳐요.` : `${first}문장을 고쳤어요.`);
+            toast(left ? 'warning' : 'success', left ? `${used}문장을 고쳤어요. 아직 ${left}개가 남았어요. 한 번 더 누르면 남은 것만 고쳐요.` : `${used}문장을 고쳤어요.`);
             if (owned) toast('info', '다른 확장이 이 메시지의 화면 표시를 맡고 있어요(번역 등). 고친 내용은 저장됐지만, 화면에 보이려면 그 확장을 다시 실행해 주세요.', '레모나', { timeOut: 12000 });
-            return applied;
+            return used;
         } finally {
             toastr.clear(pending);
         }

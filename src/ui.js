@@ -3,17 +3,17 @@
 // any SillyTavern theme (dark themes included), so colours never depend on the user's theme.
 
 import { listProfiles } from './api.js';
-import { decorateRecent, fixableIssues, fixMessage, scanMessage, TYPE_LABEL, undoFix, undoText } from './bans.js';
+import { decorateRecent, fixableIssues, fixMessage, scanMessage, skippable, skipWord, TYPE_LABEL, undoFix, undoText, unskipWord } from './bans.js';
 import { chatIdentity, clamp, ctx, currentCharacter, defaultSettings, ensureFullCharacter, esc, getSettings, guarded, LIMITS, readCharData, requireCharacter, safeSub, saveSettings, state, toast } from './core.js';
 import { presetModes, refreshInjection } from './inject.js';
 import { syncModelToggles } from './autotoggle.js';
 import { emptyMember, KIND_LABELS, KIND_SHORT, KINDS, MEMBER_FIELDS } from './cast.js';
 import { analyzeChatEvolution, analyzeCurrentCharacter, buildInsightPrompt, deleteChatProfile, deleteProfile, emptyPair, emptyRelation, isLongChatOnCard, LAYER_FIELDS, loadChatProfile, loadProfile, normalizeProfile, saveChatProfile, saveProfile, storyLength } from './insight.js';
 import { readMvuState } from './mvu.js';
-import { applyCharacterToggles, clearTogglesForCharacter, currentModelName, describeChanges, detectLemona, FLAG_LABELS, healthCheck, inactiveReason, isActive, MODEL_FAMILIES, MODEL_LABEL, MODEL_NAME, modelFamily, modelTitle, modelToggleIds, moodAvailable, readToggles, REASONING_LEVELS, REASONING_MODEL_DEFAULT, REASONING_RECOMMENDED, reasoningLabel, reasoningPick, reasoningReach, recommendationChanges, saveTogglesForCharacter, selectInGroup, setToggles } from './preset.js';
+import { applyCharacterToggles, clearTogglesForCharacter, currentModelName, currentPresetName, describeChanges, detectLemona, FLAG_LABELS, healthCheck, inactiveReason, isActive, migrateSet, migrationPlan, MODEL_FAMILIES, MODEL_LABEL, MODEL_NAME, modelFamily, modelTitle, modelToggleIds, moodAvailable, readToggles, REASONING_LEVELS, REASONING_MODEL_DEFAULT, REASONING_RECOMMENDED, reasoningLabel, reasoningPick, reasoningReach, recommendationChanges, saveTogglesForCharacter, selectInGroup, setToggles, staleSet } from './preset.js';
 import { analyzeHabits, detectRepeats, getHabits, pruneHabits, setHabits } from './repeat.js';
 
-const VERSION = '2.3.1';
+const VERSION = '2.4.0';
 
 // ================================================================ small building blocks
 
@@ -341,7 +341,7 @@ function bindEditor(root, draft, mode = 'card') {
         }
         const diff = describeChanges(recommendationChanges(draft.recommend));
         el.innerHTML = diff.length
-            ? diff.map(d => `<div class="lmc-diff-row ${d.startsWith('켜기') ? 'is-on' : 'is-off'}">${esc(d)}</div>`).join('')
+            ? diffRows(diff)
             : '<span class="lmc-muted">지금 토글이 이미 추천과 같아요.</span>';
     };
     const updateCounts = () => {
@@ -661,6 +661,57 @@ function healthHtml(items, okText) {
         .join('');
 }
 
+function staleHtml(set) {
+    return `<div class="lmc-stale"><span>이 캐릭터의 세트는 <b>${esc(set.preset)}</b>에서 저장한 거라 지금은 쉬고 있어요.</span><button type="button" class="lmc-btn lmc-btn-lemon" data-migrate><i class="fa-solid fa-right-left"></i> 지금 버전으로 옮기기</button></div>`;
+}
+
+/** Rows for describeChanges(): what goes on, what goes off. */
+function diffRows(diff) {
+    return diff.map(d => `<div class="lmc-diff-row ${d.startsWith('켜기') ? 'is-on' : 'is-off'}">${esc(d)}</div>`).join('');
+}
+
+/** v2.4: shows what moving an older preset's set would switch, then moves it. */
+let migrating = false; // the notice can be pressed twice
+export async function openMigrate() {
+    if (migrating || !requireActive()) return false;
+    const plan = migrationPlan();
+    if (!plan) {
+        toast('info', '옮길 옛 토글 세트가 없어요.');
+        return false;
+    }
+    const where = chatIdentity();
+    const to = currentPresetName();
+    const diff = describeChanges(plan.changes);
+    const notes = [
+        plan.gone ? `지금 버전에 없는 토글 ${plan.gone}개는 빼요.` : '',
+        plan.fresh ? `그때 없던 토글 ${plan.fresh}개는 지금 상태로 둬요.` : '',
+        '옮긴 뒤에는 이 버전용 세트로 저장돼요. 세트를 지우면 원래 토글로 돌아가요.',
+    ].filter(Boolean);
+    const body = `
+        <div class="lmc-move"><span>${esc(plan.from)}</span><i class="fa-solid fa-arrow-right" aria-hidden="true"></i><b>${esc(to)}</b></div>
+        <div class="lmc-diff">${diff.length ? diffRows(diff) : '<p class="lmc-hint">켜고 끌 토글이 없어요. 지금 토글 그대로 이 버전용으로 저장해요.</p>'}</div>
+        <ul class="lmc-notes">${notes.map(n => `<li>${n}</li>`).join('')}</ul>`;
+    const { Popup, POPUP_TYPE, POPUP_RESULT } = ctx();
+    migrating = true;
+    const result = await new Popup(popupFrame('토글 세트 옮기기', esc(currentCharacter()?.char.name ?? ''), body, 'lmc-migrate'), POPUP_TYPE.CONFIRM, '', {
+        allowVerticalScrolling: true,
+        leftAlign: true,
+        okButton: '옮기기',
+        cancelButton: '나중에',
+    })
+        .show()
+        .finally(() => (migrating = false));
+    if (result !== POPUP_RESULT.AFFIRMATIVE) return false;
+    if (chatIdentity() !== where || currentPresetName() !== to) {
+        toast('warning', '그사이 채팅이나 프리셋이 바뀌어서 옮기지 않았어요.');
+        return false;
+    }
+    const ok = await guarded('toggles-save', migrateSet);
+    if (ok) toast('success', '토글 세트를 지금 버전으로 옮겼어요.');
+    updateStatus();
+    return !!ok;
+}
+
 function togglesHtml() {
     if (!detectLemona()) {
         return popupFrame('레모나 토글', '', '<div class="lmc-empty-big"><span class="lmc-slice lmc-slice-dim" aria-hidden="true"></span><p>지금 채팅 완성 프리셋이 레모나가 아니에요.<br>레모나 프리셋을 고른 뒤 다시 열어 주세요.</p></div>', 'lmc-toggles');
@@ -668,6 +719,7 @@ function togglesHtml() {
     const { groups, optional } = readToggles();
     const cur = currentCharacter();
     const saved = cur ? readCharData().toggles : null;
+    const stale = cur ? staleSet() : null;
     const rec = cur && getSettings().insight_module ? loadProfile()?.recommend : null;
     const groupRows = groups
         .map(g => {
@@ -696,7 +748,8 @@ function togglesHtml() {
     const charBlock = cur
         ? `<section class="lmc-sec lmc-sec-char">
             <h4><i class="fa-solid fa-user"></i> ${esc(cur.char.name)} 전용 세트</h4>
-            <p class="lmc-hint">${saved ? '저장된 세트가 있어요. 이 캐릭터 채팅을 열면 자동으로 적용되고, 세트가 없는 캐릭터로 옮기면 원래 토글로 돌아가요.' : '저장된 세트가 없어요. 지금 토글을 이 캐릭터용으로 저장해 두면 다음부터 자동으로 바뀌어요.'} 🔷 Argon·🔶 Carbon·🟣 Neon·⚪ Hydrogen·🎈 Helium 호환은 세트에 넣지 않고 모델을 따라가요.</p>
+            ${stale ? staleHtml(stale) : ''}
+            <p class="lmc-hint">${stale ? '지금 토글을 새로 저장하면 옛 세트를 덮어써요.' : saved ? '저장된 세트가 있어요. 이 캐릭터 채팅을 열면 자동으로 적용되고, 세트가 없는 캐릭터로 옮기면 원래 토글로 돌아가요.' : '저장된 세트가 없어요. 지금 토글을 이 캐릭터용으로 저장해 두면 다음부터 자동으로 바뀌어요.'} 🔷 Argon·🔶 Carbon·🟣 Neon·⚪ Hydrogen·🎈 Helium 호환은 세트에 넣지 않고 모델을 따라가요.</p>
             <div class="lmc-btn-row">
                 <button type="button" class="lmc-btn lmc-btn-lemon" data-save-char><i class="fa-solid fa-floppy-disk"></i> 지금 토글 저장</button>
                 ${saved ? '<button type="button" class="lmc-btn lmc-btn-ghost" data-clear-char><i class="fa-solid fa-eraser"></i> 세트 지우기</button>' : ''}
@@ -744,6 +797,8 @@ export async function openToggles() {
                 const seg = e.target.closest('[data-seg-group]');
                 if (seg) {
                     await selectInGroup(seg.dataset.segGroup, seg.dataset.segId || null);
+                } else if (e.target.closest('[data-migrate]')) {
+                    await openMigrate();
                 } else if (e.target.closest('[data-save-char]')) {
                     if (await guarded('toggles-save', saveTogglesForCharacter)) toast('success', '이 캐릭터용 토글 세트를 저장했어요.');
                 } else if (e.target.closest('[data-clear-char]')) {
@@ -763,6 +818,42 @@ export async function openToggles() {
 
 // ================================================================ ban-check popup
 
+/** Shows each rewritten sentence next to its original; resolves to the picked ones (null = cancelled). */
+export async function reviewFixes(edits) {
+    const { Popup, POPUP_TYPE, POPUP_RESULT } = ctx();
+    const rows = edits
+        .map(
+            (e, i) => `
+            <label class="lmc-fix">
+                <span class="lmc-fix-head"><input type="checkbox" data-fix="${i}" checked /><span>${esc(e.why.join(' · '))}</span></span>
+                <span class="lmc-fix-line is-before"><small>전</small><span>${esc(e.before)}</span></span>
+                <span class="lmc-fix-line is-after"><small>후</small><span>${esc(e.after)}</span></span>
+            </label>`,
+        )
+        .join('');
+    let picked = new Set(edits.keys());
+    const popup = new Popup(popupFrame('고친 문장 고르기', '체크한 문장만 바꿔요', `<div class="lmc-fixes">${rows}</div>`, 'lmc-review'), POPUP_TYPE.CONFIRM, '', {
+        wide: true,
+        allowVerticalScrolling: true,
+        leftAlign: true,
+        okButton: '고른 문장 바꾸기',
+        cancelButton: '취소',
+        onOpen: p => {
+            p.content.addEventListener('change', () => {
+                picked = new Set([...p.content.querySelectorAll('[data-fix]:checked')].map(x => Number(x.dataset.fix)));
+            });
+        },
+    });
+    return (await popup.show()) === POPUP_RESULT.AFFIRMATIVE ? picked : null;
+}
+
+/** The words the checker leaves alone, in the drawer. */
+function skipListHtml() {
+    const list = Array.isArray(getSettings().bans_skip) ? getSettings().bans_skip : [];
+    if (!list.length) return '<p class="lmc-hint">잘못 잡힌 단어는 답의 금지어 배지를 눌러 "넘어가기"로 뺄 수 있어요.</p>';
+    return `<div class="lmc-list-head">넘어가는 단어 (누르면 다시 검사해요)</div><div class="lmc-skips">${list.map(w => `<button type="button" class="lmc-skip" data-unskip="${esc(w)}" aria-label="${esc(w)} 다시 검사하기">${esc(w)} <i class="fa-solid fa-xmark" aria-hidden="true"></i></button>`).join('')}</div>`;
+}
+
 export async function openBanReport(mesId) {
     const m = ctx().chat?.[mesId];
     const scan = scanMessage(mesId);
@@ -770,6 +861,8 @@ export async function openBanReport(mesId) {
     const { Popup, POPUP_TYPE, POPUP_RESULT } = ctx();
     const FIX = POPUP_RESULT.CUSTOM1;
     const UNDO = POPUP_RESULT.CUSTOM2;
+    const SKIP = POPUP_RESULT.CUSTOM3;
+    let skipped = '';
     const rows = scan.issues.length
         ? scan.issues
               .map(i => {
@@ -784,7 +877,7 @@ export async function openBanReport(mesId) {
                   }
                   return `
                   <li class="lmc-issue lmc-issue-${i.type}">
-                      <div class="lmc-issue-head"><span class="lmc-tag lmc-tag-${i.type}">${TYPE_LABEL[i.type]}</span><b>${esc(i.type === 'structure' ? i.word : i.text)}</b>${i.note ? `<small>${esc(i.note)}</small>` : ''}</div>
+                      <div class="lmc-issue-head"><span class="lmc-tag lmc-tag-${i.type}">${TYPE_LABEL[i.type]}</span><b>${esc(i.type === 'structure' ? i.word : i.text)}</b>${i.note ? `<small>${esc(i.note)}</small>` : ''}${skippable(i) ? `<button type="button" class="lmc-skip-btn" data-skip="${esc(i.word)}" title="이 단어는 표시도 고치기도 안 해요">넘어가기</button>` : ''}</div>
                       <div class="lmc-issue-ctx">${ctxHtml}</div>
                   </li>`;
               })
@@ -810,8 +903,23 @@ export async function openBanReport(mesId) {
         leftAlign: true,
         okButton: '닫기',
         customButtons: buttons,
+        onOpen: p => {
+            p.content.addEventListener('click', e => {
+                const b = e.target.closest('[data-skip]');
+                if (!b) return;
+                skipped = b.dataset.skip;
+                p.complete(SKIP);
+            });
+        },
     }).show();
-    if (result === FIX) await fixMessage(mesId);
+    if (result === SKIP && skipped) {
+        skipWord(skipped);
+        saveSettings();
+        decorateRecent(openBanReport);
+        updateStatus();
+        toast('info', `이제 "${skipped}"은(는) 넘어가요. 서랍 🚫 금지어 검수에서 되돌릴 수 있어요.`);
+        await openBanReport(mesId);
+    } else if (result === FIX) await fixMessage(mesId, { review: reviewFixes });
     else if (result === UNDO && (await undoFix(mesId))) toast('info', '고치기 전으로 되돌렸어요.');
 }
 
@@ -860,6 +968,7 @@ function settingsHtml() {
         '토글 도우미',
         '택1 · 캐릭터별 세트',
         `<div class="lmc-btn-row"><button type="button" id="lmc_toggles" class="lmc-btn lmc-btn-lemon"><i class="fa-solid fa-sliders"></i> 토글 열기</button></div>
+        <div id="lmc_stale"></div>
         ${switchRow('lmc_toggles_auto', '캐릭터별 세트 자동 적용', '세트가 없는 캐릭터는 원래 토글로 되돌려요')}
         ${switchRow('lmc_keep_reload', '같은 프리셋을 다시 불러와도 토글 유지', '연결 프로필을 바꿔도 내 토글이 그대로예요')}
         ${switchRow('lmc_model_auto', '모델 따라 🔷/🔶/🟣/⚪/🎈 자동 전환', 'Argon이면 🔷, Carbon이면 🔶, Neon이면 🟣, Hydrogen이면 ⚪, Helium이면 🎈만 켜요')}
@@ -876,9 +985,10 @@ function settingsHtml() {
         '형광펜 · 문제 문장만 고치기',
         `${switchRow('lmc_bans_enabled', '답마다 검사해서 배지 띄우기')}
         ${switchRow('lmc_bans_highlight', '본문에 형광펜')}
-        ${switchRow('lmc_bans_auto', '새 답 자동 고치기', 'API 호출이 늘어요')}
+        ${switchRow('lmc_bans_auto', '새 답 자동 고치기', 'API 호출이 늘어요. 비교 창 없이 바로 바꾸고, 되돌릴 수 있어요')}
         <div class="lmc-legend"><span><i class="lmc-sw-ban"></i>금지어</span><span><i class="lmc-sw-res"></i>제한어</span><span><i class="lmc-sw-pos"></i>소유 표현</span></div>
-        <div class="lmc-btn-row"><button type="button" id="lmc_bans_last" class="lmc-btn lmc-btn-ghost"><i class="fa-solid fa-magnifying-glass"></i> 마지막 답 검사</button></div>`,
+        <div class="lmc-btn-row"><button type="button" id="lmc_bans_last" class="lmc-btn lmc-btn-ghost"><i class="fa-solid fa-magnifying-glass"></i> 마지막 답 검사</button></div>
+        <div id="lmc_skip_list" class="lmc-list"></div>`,
     );
     const repeat = card(
         '🔁',
@@ -1116,6 +1226,11 @@ function bindSettings() {
     $('#lmc_analyze_chat').on('click', () => runChatAnalysis());
     $('#lmc_edit').on('click', () => openEditor());
     $('#lmc_toggles').on('click', () => openToggles());
+    $('#lmc_stale').on('click', '[data-migrate]', () => openMigrate());
+    $('#lmc_skip_list').on('click', '[data-unskip]', function () {
+        unskipWord(String($(this).attr('data-unskip')));
+        after();
+    });
     $('#lmc_bans_last').on('click', () => {
         const id = lastReplyId();
         if (id < 0) return toast('info', '검사할 AI 답변이 없어요.');
@@ -1194,6 +1309,9 @@ export function updateStatus() {
     setStat('#lmc_st_mvu', state.mvu ? '감지됨' : '없음', state.mvu ? 'ok' : 'none');
 
     $('#lmc_health').html(healthHtml(healthCheck().filter(h => h.level === 'warn')));
+    const stale = cur ? staleSet() : null;
+    $('#lmc_stale').html(stale ? staleHtml(stale) : '');
+    $('#lmc_skip_list').html(skipListHtml());
     const busyBtn = (id, key, idle, busy) => {
         const $b = $(id);
         $b.prop('disabled', state.busy.has(key)).toggleClass('is-busy', state.busy.has(key));

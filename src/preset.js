@@ -470,6 +470,53 @@ function applicable(ids) {
     return Object.fromEntries(Object.entries(ids ?? {}).filter(([id]) => known.has(id)));
 }
 
+/** The open character's set when it was saved with another preset (an older Lemona, say), otherwise null. */
+export function staleSet() {
+    if (!detectLemona()) return null;
+    const set = savedSet();
+    return set?.preset && set.preset !== currentPresetName() ? set : null;
+}
+
+/**
+ * v2.4: what moving an older set to this preset would switch. Lemona keeps an entry's id across versions,
+ * so ids carry over; entries the set does not know stay as they are now.
+ * @returns {{ from: string, changes: Record<string, boolean>, gone: number, fresh: number } | null}
+ */
+export function migrationPlan() {
+    const set = staleSet();
+    if (!set) return null;
+    const { groups, optional } = readToggles();
+    const known = snapshotToggles();
+    const goneIds = Object.keys(set.ids).filter(id => !promptById(id));
+    const goneOn = goneIds.some(id => set.ids[id]);
+    const changes = {};
+    for (const g of groups) {
+        const mine = g.options.filter(o => o.id in set.ids);
+        if (!mine.length) continue; // a group that did not exist then
+        const pick = mine.find(o => set.ids[o.id]);
+        // Nothing on: the group was off, or the option that was on is gone. Only the first is certain.
+        if (!pick && goneOn) continue;
+        for (const o of g.options) changes[o.id] = o === pick;
+    }
+    for (const o of optional) if (o.id in known && o.id in set.ids) changes[o.id] = !!set.ids[o.id];
+    return { from: set.preset, changes, gone: goneIds.length, fresh: Object.keys(known).filter(id => !(id in set.ids)).length };
+}
+
+/** Applies the plan and saves the result as this character's set for the active preset. */
+export async function migrateSet() {
+    const plan = migrationPlan();
+    if (!plan) return false;
+    rememberBaseline(); // the toggles on screen are still the user's own
+    const before = snapshotToggles();
+    await setToggles(plan.changes);
+    try {
+        return await saveTogglesForCharacter();
+    } catch (e) {
+        await setToggles(before);
+        throw e;
+    }
+}
+
 export async function saveTogglesForCharacter() {
     const s = getSettings();
     // What is on screen right now becomes this character's set; the user's own toggles stay as they were
@@ -531,7 +578,7 @@ export async function applyTogglesForChat({ silent = false } = {}) {
         return n;
     }
     if (set && !silent) {
-        toast('info', `이 캐릭터의 토글 세트는 다른 프리셋(${set.preset})에서 저장한 거라 적용하지 않았어요. 지금 프리셋에서 다시 저장해 주세요.`, '레모나', { timeOut: 8000 });
+        toast('info', `이 캐릭터의 토글 세트는 다른 프리셋(${set.preset})에서 저장한 거라 아직 적용하지 않았어요. 여기를 누르면 바뀔 토글을 보고 지금 버전으로 옮길 수 있어요.`, '레모나', { timeOut: 10000, onclick: () => document.dispatchEvent(new CustomEvent('lemona:migrate')) });
     }
     return restoreBaseline({ silent });
 }
