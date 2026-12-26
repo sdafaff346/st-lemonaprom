@@ -1143,6 +1143,10 @@
     border-radius: 999px;
     cursor: pointer;
 }
+/* the note goes under the button's row, however long it is */
+.lmc-ui .lmc-skip-btn + small {
+    flex-basis: 100%;
+}
 .lmc-ui .lmc-skip-btn:hover,
 .lmc-ui .lmc-skip:hover {
     background: var(--lmc-lemon-2);

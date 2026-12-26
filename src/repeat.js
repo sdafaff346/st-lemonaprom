@@ -12,8 +12,10 @@
 // repeated sentence shape is a habit even when the words change (Shaib et al., EMNLP 2024).
 
 import { sideGenerate } from './api.js';
-import { chatIdentity, cleanText, ctx, currentCharacter, extractJson, getMeta, getSettings, guarded, maskNonStory, recentReplies, saveMeta, state, toast } from './core.js';
+import { chatIdentity, cleanText, ctx, extractJson, getMeta, getSettings, guarded, maskNonStory, recentReplies, saveMeta, speakingCharacter, state, toast } from './core.js';
 import { compose, decompose, isHangulSyllable, kanaFold, KO_PARTICLES, scriptOf, toSimplified } from './lang.js';
+import { maskDialogue } from './bans.js';
+import { MOVES, showsMove } from './moves.js';
 
 // Josa that are also verb endings (보이며, 웃으나, 좋아) are left to the predicate rule
 const PARTICLES = KO_PARTICLES.filter(p => !['이며', '이고', '이나', '나', '야', '아'].includes(p));
@@ -150,19 +152,19 @@ function nameSet() {
 }
 
 // Card text the phrases are checked against, cached per card
-let cardCache = { sig: '', keys: new Set() };
-function cardKeys(names) {
-    const char = currentCharacter()?.char;
-    if (!char) return new Set();
+let cardCache = { sig: '', keys: new Set(), moves: [] };
+function cardVoice(names) {
+    const char = speakingCharacter()?.char;
+    if (!char) return { keys: new Set(), moves: [] };
     const d = char.data ?? {};
     const text = [d.description ?? char.description, d.personality ?? char.personality, d.first_mes ?? char.first_mes, d.mes_example ?? char.mes_example].filter(Boolean).join('\n');
     const sig = `${char.avatar ?? char.name}\u0000${text.length}`;
     if (cardCache.sig !== sig) {
         const keys = new Set();
         for (const part of text.split(/\n{2,}/)) for (const w of windows(unitsOf(part, names))) keys.add(w.key);
-        cardCache = { sig, keys };
+        cardCache = { sig, keys, moves: MOVES.filter(m => showsMove(m, text)) };
     }
-    return cardCache.keys;
+    return cardCache;
 }
 
 /** Sentences of a reply as unit lists (for openings and closings). */
@@ -186,8 +188,23 @@ function closingKey(sentence) {
 }
 
 /**
+ * v2.5: stock moves most of the recent replies make, whatever the wording. A smile now and then is
+ * normal, so this asks for more replies than a repeated phrase does. A move the card itself gives
+ * (a character who always smirks) is their voice and is left out.
+ */
+function detectMoves(replies, minCount, cardMoves) {
+    const need = Math.min(replies.length, Math.max(minCount + 1, Math.ceil(replies.length * 0.6)));
+    const told = replies.map(r => maskDialogue(maskNonStory(r.text, { blocks: true })));
+    return MOVES.filter(m => !cardMoves.includes(m))
+        .map(m => ({ move: m, phrase: m.label, note: m.note, kind: 'move', count: told.filter(t => showsMove(m, t)).length }))
+        .filter(e => e.count >= need)
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 2);
+}
+
+/**
  * Local, free detection over the last N replies.
- * @returns {{ phrase:string, count:number, kind:'phrase'|'opening'|'closing'|'question' }[]}
+ * @returns {{ phrase:string, count:number, kind:'phrase'|'opening'|'closing'|'question'|'move', note?:string }[]}
  */
 export function detectRepeats() {
     const s = getSettings();
@@ -195,7 +212,7 @@ export function detectRepeats() {
     if (replies.length < 3) return [];
     const minCount = Math.min(Number(s.repeat_min_count) || 3, replies.length);
     const names = nameSet();
-    const fromCard = cardKeys(names);
+    const { keys: fromCard, moves: cardMoves } = cardVoice(names);
     const touchesName = key => [...names].some(n => n.length >= 2 && (key.includes(n) || n.includes(key)));
 
     const parsed = replies.map(r => unitsOf(r.text, names));
@@ -236,7 +253,10 @@ export function detectRepeats() {
     found = found.filter(a => !found.some(b => b !== a && b.key.length > a.key.length && b.count >= a.count && b.key.includes(a.key)));
     found.sort((a, b) => b.count - a.count || b.key.length - a.key.length);
 
-    const out = found.map(e => ({ phrase: e.sample, count: e.count, kind: 'phrase' }));
+    // One habit, one line: the wider move replaces its own wording, unless the wording is all there is
+    const moves = detectMoves(replies, minCount, cardMoves).filter(m => !found.some(e => e.count >= m.count && showsMove(m.move, e.sample)));
+    found = found.filter(e => !moves.some(m => showsMove(m.move, e.sample)));
+    const out = [...moves.map(({ move, ...e }) => e), ...found.map(e => ({ phrase: e.sample, count: e.count, kind: 'phrase' }))];
 
     // repeated openings and closings: the same first / last content words
     const edges = replies.map(r => sentencesOf(r.text, names));
@@ -334,6 +354,10 @@ const HABIT_SYSTEM = [
 
 export async function analyzeHabits() {
     return guarded('habits', async () => {
+        if (ctx().groupId) {
+            toast('info', '그룹 채팅에서는 AI로 버릇 찾기를 쓸 수 없어요. 반복 끊기를 켜 두면 멤버마다 따로 찾아서 피해요.');
+            return [];
+        }
         const replies = recentReplies(Math.max(6, Number(getSettings().repeat_window) || 6));
         if (replies.length < 3) {
             toast('info', 'AI 답변이 3개 이상 쌓이면 분석할 수 있어요.');
@@ -374,6 +398,7 @@ export function buildBreakerNote(repeats, habits) {
     const lines = ['[This reply only: recent replies keep reusing these. Use other wording or another beat for them, and never mention this.'];
     let n = 1;
     for (const h of habits) lines.push(`${n++}. ${h.habit}`);
+    for (const r of repeats) if (r.kind === 'move') lines.push(`${n++}. ${r.note}`);
     const phrases = repeats.filter(r => r.kind === 'phrase').map(r => `"${r.phrase}"`);
     if (phrases.length) lines.push(`${n++}. Wordings: ${phrases.join(', ')}`);
     const opening = repeats.find(r => r.kind === 'opening');

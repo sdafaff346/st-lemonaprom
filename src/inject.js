@@ -1,7 +1,7 @@
 // Prompt assembly. With the Lemona preset the insight goes right after </realism> and a checklist line
 // goes into <thinkingProcess>; with any other preset it falls back to an in-chat extension prompt.
 
-import { chatIdentity, ctx, currentCharacter, getSettings, isReadableMessage, PROMPT_ROLE, PROMPT_TYPE, safeSub, state } from './core.js';
+import { chatIdentity, ctx, getSettings, isReadableMessage, PROMPT_ROLE, PROMPT_TYPE, safeSub, speakingCharacter, state } from './core.js';
 import { activeProfile as pickProfile, buildInsightPrompt, isLongChatOnCard, thinkLineFor } from './insight.js';
 import { buildMvuRulesPrompt, mvuActive, MVU_OUTPUT_FORMAT, readMvuState } from './mvu.js';
 import { characterResetOn, detectLemona, fandomOn, isActive, modelToggles, presetBreakerOn } from './preset.js';
@@ -34,7 +34,7 @@ export function presetModes() {
 
 export function insightForPrompt() {
     const s = getSettings();
-    if (!s.insight_module || !s.insight_enabled || !currentCharacter()) return null;
+    if (!s.insight_module || !s.insight_enabled || !speakingCharacter()) return null;
     const active = pickProfile();
     if (!active) return null;
     return { profile: active.profile, opts: { source: active.source, soft: !!s.insight_soft_long && isLongChatOnCard(active, s), ...presetModes() } };
@@ -42,6 +42,11 @@ export function insightForPrompt() {
 
 export function activeProfile() {
     return insightForPrompt()?.profile ?? null;
+}
+
+/** MVU keeps one set of variables per chat, so in a group they could not tell the members apart. */
+function mvuFor(profile) {
+    return ctx().groupId ? null : readMvuState(profile);
 }
 
 export function clearInjection() {
@@ -61,7 +66,7 @@ export function refreshInjection() {
     const sub = t => safeSub(t);
     const ins = insightForPrompt();
     const profile = ins?.profile ?? null;
-    const mvuState = readMvuState(profile);
+    const mvuState = mvuFor(profile);
 
     if (profile && !lemonaChatCompletion()) {
         c.setExtensionPrompt(KEYS.insight, sub(buildInsightPrompt(profile, mvuState, ins.opts)), PROMPT_TYPE.IN_CHAT, Number(s.insight_fallback_depth) || 0, false, PROMPT_ROLE.system);
@@ -71,9 +76,10 @@ export function refreshInjection() {
         if (s.mvu_inject_format) c.setExtensionPrompt(KEYS.format, MVU_OUTPUT_FORMAT, PROMPT_TYPE.IN_CHAT, 0, false, PROMPT_ROLE.system);
     }
     // The preset's own 🧹 반복 끊기 is on: two breaker notes would stack the same instruction
-    if (s.repeat_enabled && currentCharacter() && !(detectLemona() && presetBreakerOn())) {
-        pruneHabits(); // v2.3: habits recent replies no longer show are not sent any more
-        const note = buildBreakerNote(detectRepeats(), getHabits());
+    if (s.repeat_enabled && speakingCharacter() && !(detectLemona() && presetBreakerOn())) {
+        const group = !!c.groupId; // AI habits describe a whole chat, not one member
+        if (!group) pruneHabits(); // v2.3: habits recent replies no longer show are not sent any more
+        const note = buildBreakerNote(detectRepeats(), group ? [] : getHabits());
         if (note) c.setExtensionPrompt(KEYS.breaker, sub(note), PROMPT_TYPE.IN_CHAT, 1, false, PROMPT_ROLE.system);
     }
     document.dispatchEvent(new CustomEvent('lemona:injected'));
@@ -131,7 +137,7 @@ export function onPromptReady(eventData) {
     // Already in this prompt (another extension resending an assembled one): never twice
     const inserted = chat.some(m => isText(m) && /<(?:character|world)_insight\b/.test(m.content));
     if (profile && !inserted) {
-        const block = { role: 'system', content: safeSub(buildInsightPrompt(profile, readMvuState(profile), ins.opts)) };
+        const block = { role: 'system', content: safeSub(buildInsightPrompt(profile, mvuFor(profile), ins.opts)) };
         let placed = false;
         for (const anchor of ANCHORS) {
             const idx = chat.findIndex(m => isText(m) && m.content.includes(anchor));

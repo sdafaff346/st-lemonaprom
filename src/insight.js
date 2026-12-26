@@ -1,7 +1,7 @@
 // Modules 1 & 2: two-layer reading and colliding value pairs. Model-facing text is English.
 
 import { sideGenerate } from './api.js';
-import { cleanText, ctx, currentCharacter, ensureFullCharacter, extractJson, getMeta, getSettings, isReadableMessage, LIMITS, maskNonStory, readCharData, safeSub, saveMeta, sideMaxTokens, toPercent, writeCharData } from './core.js';
+import { cleanText, ctx, currentCharacter, ensureFullCharacter, extractJson, getMeta, getSettings, isReadableMessage, LIMITS, maskNonStory, readCharData, safeSub, saveMeta, sideMaxTokens, speakingCharacter, toPercent, writeCharData, wroteBy } from './core.js';
 import { buildCastPrompt, CAST_THINK_LINE, isCastKind, KIND_LABELS, normalizeCast, normalizeKind, normalizeWorld } from './cast.js';
 import { collectLore } from './lore.js';
 import { presetLanguage } from './preset.js';
@@ -109,8 +109,8 @@ export function isProfileEmpty(profile) {
         && (profile.cast?.length ?? 0) === 0 && !profile.world?.stance && !profile.world?.npc_rule);
 }
 
-export function loadProfile() {
-    const raw = readCharData().insight;
+export function loadProfile(cur = currentCharacter()) {
+    const raw = readCharData(cur).insight;
     if (!raw) return null;
     const p = normalizeProfile(raw);
     return isProfileEmpty(p) ? null : p;
@@ -160,7 +160,8 @@ export function deleteChatProfile() {
 
 /** AI replies in the open chat, the measure of how far a chat has run. */
 export function storyLength() {
-    return (ctx().chat ?? []).filter(m => m && !m.is_user && isReadableMessage(m)).length;
+    const char = speakingCharacter()?.char;
+    return (ctx().chat ?? []).filter(m => m && !m.is_user && isReadableMessage(m) && wroteBy(m, char)).length;
 }
 
 /**
@@ -168,10 +169,11 @@ export function storyLength() {
  * @returns {{ profile: any, source: 'chat'|'card' } | null}
  */
 export function activeProfile() {
-    if (!currentCharacter()) return null;
-    const chat = loadChatProfile();
+    const cur = speakingCharacter();
+    if (!cur) return null;
+    const chat = loadChatProfile(); // 1:1 only: a group uses each member's card version
     if (chat) return { profile: chat, source: 'chat' };
-    const card = loadProfile();
+    const card = loadProfile(cur);
     return card ? { profile: card, source: 'card' } : null;
 }
 

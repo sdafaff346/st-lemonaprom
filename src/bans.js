@@ -3,6 +3,7 @@
 import { sideGenerate } from './api.js';
 import { ctx, esc, extractJson, getSettings, guarded, isInFlight, LOG, maskNonStory, toast } from './core.js';
 import { DEFAULT_BAN_TEXT } from './bans-default.js';
+import { OWN_RE, translatedBans } from './bans-translate.js';
 import { enabledContentByName, isActive, languagePromptContent, presetLanguage, presetPromptContent } from './preset.js';
 import {
     EN_COLD_RE,
@@ -20,6 +21,7 @@ import {
     ZH_CONTRAST_RE2,
     ZH_HINGE_RE,
     kanaFold,
+    scriptOf,
     koHearsayHits,
     koPredicateAnchors,
     koSpacingRegex,
@@ -236,6 +238,26 @@ function presetContext() {
     }
 }
 
+/** The language a text is mostly written in, for a preset whose 🌐 toggle does not say. */
+function guessLang(text) {
+    const n = { hangul: 0, han: 0, kana: 0, latin: 0 };
+    for (const ch of text) {
+        const s = scriptOf(ch);
+        if (s in n) n[s]++;
+    }
+    if (n.kana && (n.kana + n.han) * 2 > n.hangul + n.latin) return 'ja';
+    if (n.han * 2 > n.hangul + n.latin) return 'zh';
+    return n.latin > n.hangul * 2 ? 'en' : '';
+}
+
+/** The preset's Korean words in the reply's language, built once per language and rule set. */
+function translationsFor(rules, lang) {
+    if (!lang || lang === 'ko' || !rules.present) return [];
+    rules.translated ??= {};
+    rules.translated[lang] ??= translatedBans(lang, rules.present);
+    return rules.translated[lang];
+}
+
 let cache = { key: null, rules: null };
 export function getRules() {
     const live = presetPromptContent('lm_bans', '금지단어');
@@ -250,6 +272,8 @@ export function getRules() {
         rules.jaHinge = pc.jaHinge;
         rules.zhHinge = pc.zhHinge;
         rules.script = pc.script;
+        // v2.5: the Korean words this list really holds; their translations are checked too
+        rules.present = new Set([...rules.roots, ...rules.anchors.map(a => a.word), ...rules.exact, ...rules.slang, ...rules.restrained]);
         // 서늘 in English (cool/chill for a voice or a look) — the ABSOLUTE ban names its translations
         rules.enCold = /cool,\s*chill/i.test(text);
         // v2.2: …and the "not even a speck" family of 눈곱만큼도, in the reply's language
@@ -413,6 +437,19 @@ function findWordsIn(text, rules) {
             for (const m of hay.matchAll(p.re)) if (free(m.index, m[0].length)) hits.push({ type: 'worn', word: p.word, index: m.index, length: m[0].length });
         }
     }
+    // v2.5: the Korean list's words in an English, Japanese or Chinese reply
+    const code = lang || guessLang(text);
+    const translated = translationsFor(rules, code);
+    if (translated.length) {
+        const hans = code === 'zh' ? toSimplified(text) : text;
+        const hay = code === 'ja' ? kanaFold(text) : hans;
+        for (const p of translated) {
+            for (const m of hay.matchAll(p.re)) if (free(m.index, m[0].length)) hits.push({ type: p.type, word: p.word, note: p.note, index: m.index, length: m[0].length });
+        }
+        if (rules.possessive.length && OWN_RE[code]) {
+            for (const m of hans.matchAll(OWN_RE[code])) if (free(m.index, m[0].length)) hits.push({ type: 'possessive', word: code === 'ja' ? '俺のもの' : '我的', index: m.index, length: m[0].length });
+        }
+    }
     for (const h of possessiveHits(text, rules.possessive)) {
         if (!hits.some(x => h.index < x.index + x.length && x.index < h.index + h.length)) hits.push(h);
     }
@@ -472,7 +509,7 @@ export function scanReply(mes, prevMes = '', userMes = '') {
             const consecutive = prevRestrained.has(h.word);
             seenRestrained.add(h.word);
             if (!(over || repeat || consecutive)) continue;
-            h.note = consecutive ? '직전 답변에도 씀' : '한 답변에 1개까지';
+            h.note = [h.note, consecutive ? '직전 답변에도 씀' : '한 답변에 1개까지'].filter(Boolean).join(' · ');
         }
         if (!h.note && rules.notes?.[h.word]) h.note = rules.notes[h.word];
         issues.push({ ...h, text: mes.slice(h.index, h.index + h.length) });
@@ -826,6 +863,8 @@ export function undoText(m) {
 function replyLanguage(text) {
     const lang = presetLanguage();
     if (lang) return lang;
+    const guess = { ja: '日本語', zh: '中文 (简体)' }[guessLang(text)];
+    if (guess) return guess;
     const hangul = (text.match(/[가-힣]/g) ?? []).length;
     const latin = (text.match(/[A-Za-z]/g) ?? []).length;
     return hangul >= latin ? '한국어' : 'English';
@@ -833,6 +872,11 @@ function replyLanguage(text) {
 
 function fixSystemPrompt(rulesText, lang) {
     const korean = /한국|korean/i.test(lang);
+    const local = {
+        en: `- Keep the spelling and vocabulary of ${/UK/i.test(lang) ? 'British English' : /US/i.test(lang) ? 'American English' : 'the reply (American or British)'}.`,
+        ja: '- Write natural Japanese in standard Japanese characters, never simplified Chinese ones.',
+        zh: '- Write in Simplified Chinese characters (简体中文) only.',
+    }[langCode(lang)];
     return [
         `You are a copy editor for a web novel written in ${korean ? 'Korean' : lang}, by an author with strict style rules.`,
         'You will get the whole reply for context and a numbered list of sentences that break the rules, each with what is wrong.',
@@ -841,6 +885,8 @@ function fixSystemPrompt(rulesText, lang) {
         '- Change as little as possible. Do not add or remove story content, and do not touch words that are not part of the problem.',
         '- Use plain, natural words. Never swap in a rare, odd, or wrong word just to avoid a banned one, and never use one fixed substitute.',
         '- A banned root covers all its derived forms, so the replacement must not reuse the root.',
+        ...(korean ? [] : ['- A Korean word in the rules is banned in the language of the reply too. The problems line names the wording to remove; a close synonym of it is no better.']),
+        ...(local ? [local] : []),
         '- A word in another writing system (a foreign letter glued into a word, or a foreign-language word in the narration) is written in the reply\'s own language and script.',
         '- A corrective contrast is rewritten as a direct statement of what is true: "A가 아니라 B" becomes B, "not A but B" becomes B, and a run of negated sentences ("He did not A. He did not B. He C.") becomes the affirmative action or one plain sentence. Keep any joke or attitude the original carried.',
         '',

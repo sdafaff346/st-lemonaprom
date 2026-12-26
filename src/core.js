@@ -273,6 +273,18 @@ export function currentCharacter() {
     return char ? { id: c.characterId, char } : null;
 }
 
+/**
+ * The character whose reply is being written: the open 1:1 character, or in a group the member whose turn
+ * it is (SillyTavern sets characterId only while that member's reply is generated). Null otherwise.
+ */
+export function speakingCharacter() {
+    const c = ctx();
+    if (!c.groupId) return currentCharacter();
+    if (c.characterId === undefined || c.characterId === null) return null;
+    const char = c.characters?.[Number(c.characterId)];
+    return char ? { id: c.characterId, char } : null;
+}
+
 export async function ensureFullCharacter() {
     const cur = currentCharacter();
     if (!cur) return null;
@@ -287,8 +299,7 @@ export async function ensureFullCharacter() {
     return currentCharacter();
 }
 
-export function readCharData() {
-    const cur = currentCharacter();
+export function readCharData(cur = currentCharacter()) {
     const ext = cur?.char?.data?.extensions ?? {};
     const data = ext[EXT_FIELD] && typeof ext[EXT_FIELD] === 'object' ? { ...ext[EXT_FIELD] } : {};
     // null = deleted by the user, so the old field must not bring it back
@@ -317,7 +328,7 @@ export async function writeCharData(patch) {
 
 export function requireCharacter() {
     const cur = currentCharacter();
-    if (!cur) toast('warning', '1:1 채팅에서 캐릭터를 연 상태에서 사용해 주세요. (그룹 채팅은 아직 지원하지 않아요)');
+    if (!cur) toast('warning', '1:1 채팅에서 캐릭터를 연 상태에서 사용해 주세요. (그룹에서는 미리 저장해 둔 캐해를 멤버 차례마다 넣어요)');
     return cur;
 }
 
@@ -377,12 +388,20 @@ function maskHtmlBlocks(text, blank) {
 }
 
 /** Assistant messages (newest last) that are real character replies. */
+/** In a group, the reply was written by this character. Always true in a 1:1 chat. */
+export function wroteBy(message, char) {
+    if (!ctx().groupId || !char) return true;
+    return message.original_avatar ? message.original_avatar === char.avatar : message.name === char.name;
+}
+
+/** The latest `limit` replies; in a group only those of the member whose turn it is. */
 export function recentReplies(limit) {
     const { chat } = ctx();
+    const char = speakingCharacter()?.char;
     const out = [];
     for (let i = (chat?.length ?? 0) - 1; i >= 0 && out.length < limit; i--) {
         const m = chat[i];
-        if (!m || m.is_user || !isReadableMessage(m)) continue;
+        if (!m || m.is_user || !isReadableMessage(m) || !wroteBy(m, char)) continue;
         out.unshift({ id: i, text: m.mes });
     }
     return out;
