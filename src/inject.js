@@ -128,7 +128,9 @@ export function onPromptReady(eventData) {
     const ins = insightForPrompt();
     const profile = ins?.profile ?? null;
 
-    if (profile) {
+    // Already in this prompt (another extension resending an assembled one): never twice
+    const inserted = chat.some(m => isText(m) && /<(?:character|world)_insight\b/.test(m.content));
+    if (profile && !inserted) {
         const block = { role: 'system', content: safeSub(buildInsightPrompt(profile, readMvuState(profile), ins.opts)) };
         let placed = false;
         for (const anchor of ANCHORS) {
@@ -145,9 +147,9 @@ export function onPromptReady(eventData) {
     const thinkAt = chat.findIndex(m => isText(m) && m.content.includes('<thinkingProcess>'));
     if (thinkAt === -1) return;
     let t = chat[thinkAt].content;
-    if (profile && s.insight_think_line && !(s.insight_think_carbon_off && carbonOn())) {
+    if (profile && !inserted && s.insight_think_line && !(s.insight_think_carbon_off && carbonOn())) {
         const line = safeSub(thinkLineFor(profile));
-        t = t.includes('\nNarration is in') ? t.replace('\nNarration is in', `${line}\nNarration is in`) : t.replace('</thinkingProcess>', `${line.trimStart()}\n</thinkingProcess>`);
+        t = t.includes('\nNarration is in') ? t.replace('\nNarration is in', () => `${line}\nNarration is in`) : t.replace('</thinkingProcess>', () => `${line.trimStart()}\n</thinkingProcess>`);
     }
     // Any MVU card needs its update block, not only ours
     if (mvuActive()) {

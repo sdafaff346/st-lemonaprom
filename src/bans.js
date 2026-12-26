@@ -691,7 +691,9 @@ function mesElement(mesId) {
     return document.querySelector(`#chat .mes[mesid="${mesId}"]`);
 }
 
-function highlightTextNodes(root, rules) {
+function highlightTextNodes(root, rules, issues) {
+    // Restrained and worn wordings are allowed once; mark only the ones the badge reports
+    const reported = new Set(issues.map(i => `${i.type}:${i.word}`));
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
         acceptNode: n => (n.parentElement?.closest('code, pre, details, .lmc-ban, script, style') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
     });
@@ -699,7 +701,7 @@ function highlightTextNodes(root, rules) {
     for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n);
     for (const node of nodes) {
         const text = node.nodeValue;
-        const hits = findWords(text, rules);
+        const hits = findWords(text, rules).filter(h => !['restrained', 'worn'].includes(h.type) || reported.has(`${h.type}:${h.word}`));
         if (!hits.length) continue;
         const frag = document.createDocumentFragment();
         let pos = 0;
@@ -738,8 +740,8 @@ export function decorateMessage(mesId, onOpen) {
     // Another extension (a translator, say) may own what is on screen via extra.display_text.
     // Highlighting that text would mark the wrong words, so only the badge is shown.
     const wantMarks = !!scan && s.bans_highlight && !displayOwnedByOther(mesId);
-    if (!wantMarks) unhighlight(textEl);
-    else if (textEl && !textEl.querySelector('.lmc-ban')) highlightTextNodes(textEl, getRules());
+    unhighlight(textEl); // the rules, the toggles or the reply before it may have changed since
+    if (wantMarks && textEl) highlightTextNodes(textEl, getRules(), scan.issues);
     if (!scan?.issues.length) return;
 
     const counts = {};
@@ -754,11 +756,13 @@ export function decorateMessage(mesId, onOpen) {
         Object.entries(counts)
             .map(([t, n]) => `<span class="lmc-ban-badge-part lmc-ban-${t}">${esc(TYPE_LABEL[t])} <b>${n}</b></span>`)
             .join('');
-    badge.addEventListener('click', () => onOpen?.(mesId));
+    // Message numbers shift when an earlier message is deleted or moved, so read it when pressed
+    const open = () => onOpen?.(Number(el.getAttribute('mesid')));
+    badge.addEventListener('click', open);
     badge.addEventListener('keydown', e => {
         if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
-            onOpen?.(mesId);
+            open();
         }
     });
     (textEl ?? el).after(badge);
@@ -771,6 +775,32 @@ export function decorateRecent(onOpen, limit = 30) {
 }
 
 // ---------------------------------------------------------------- fixing
+
+/** Short mark of the text a fix wrote: "length:hash". */
+function textMark(text) {
+    let h = 0;
+    for (let i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) | 0;
+    return `${text.length}:${h}`;
+}
+
+/**
+ * What "고치기 전으로" would put back, or '' when it does not belong to the text on screen.
+ * SillyTavern copies message.extra onto a newly generated swipe, and Continue or a manual edit changes
+ * the text after the fix, so the saved original is only used while the fixed text is still there.
+ */
+export function undoText(m) {
+    const orig = m?.extra?.lemona_original;
+    if (!orig) return '';
+    const mark = m.extra.lemona_fixed;
+    if (!mark) {
+        // Fixed before v2.3.1: of several swipes carrying the same original, only the first is the real one
+        const owner = (Array.isArray(m.swipe_info) ? m.swipe_info : []).findIndex(x => x?.extra?.lemona_original === orig);
+        return owner === -1 || owner === (m.swipe_id ?? 0) ? orig : '';
+    }
+    const len = parseInt(mark, 10);
+    // Text added after the fix (Continue) is kept
+    return textMark(m.mes.slice(0, len)) === mark ? orig + m.mes.slice(len) : '';
+}
 
 /** Language the reply is written in, from the preset (or a guess from the text itself). */
 function replyLanguage(text) {
@@ -864,7 +894,7 @@ export async function fixMessage(mesId) {
         const scan = scanMessage(mesId);
         const first = scan ? problemSentences(m.mes, scan).length : 0;
         if (!first) {
-            toast('info', scan?.issues.length ? '소유 표현은 표시만 하고 고치지 않아요. 고칠 문장이 없어요.' : '고칠 문장이 없어요.');
+            toast('info', scan?.issues.length ? '고칠 문장이 없어요. 소유 표현 · 양자택일 질문 · 유저 말 되받기는 표시만 해요.' : '고칠 문장이 없어요.');
             return 0;
         }
         // The side call takes seconds, and the user may switch chats meanwhile (background-reply
@@ -906,12 +936,14 @@ export async function fixMessage(mesId) {
             }
             const owned = displayOwnedByOther(mesId);
             m.extra ??= {};
-            m.extra.lemona_original = m.mes;
+            // A second fix keeps the first original, so undo goes all the way back
+            const undo = { lemona_original: undoText(m) || m.mes, lemona_fixed: textMark(mes) };
+            Object.assign(m.extra, undo);
             // SillyTavern swaps m.extra with the swipe's own copy when swiping; keep the undo there too
             const info = Array.isArray(m.swipe_info) ? m.swipe_info[m.swipe_id ?? 0] : null;
             if (info) {
                 info.extra ??= {};
-                info.extra.lemona_original = m.mes;
+                Object.assign(info.extra, undo);
             }
             m.mes = mes;
             if (Array.isArray(m.swipes) && m.swipes[m.swipe_id ?? 0] !== undefined) m.swipes[m.swipe_id ?? 0] = mes;
@@ -934,15 +966,19 @@ export async function fixMessage(mesId) {
 export async function undoFix(mesId) {
     const c = ctx();
     const m = c.chat?.[mesId];
-    const orig = m?.extra?.lemona_original;
+    const orig = undoText(m);
     if (!orig) return false;
     const owned = displayOwnedByOther(mesId);
     m.mes = orig;
     if (Array.isArray(m.swipes) && m.swipes[m.swipe_id ?? 0] !== undefined) m.swipes[m.swipe_id ?? 0] = orig;
     if (typeof m.extra.display_text === 'string' && !owned) m.extra.display_text = orig;
     delete m.extra.lemona_original;
+    delete m.extra.lemona_fixed;
     const info = Array.isArray(m.swipe_info) ? m.swipe_info[m.swipe_id ?? 0] : null;
-    if (info?.extra) delete info.extra.lemona_original;
+    if (info?.extra) {
+        delete info.extra.lemona_original;
+        delete info.extra.lemona_fixed;
+    }
     c.updateMessageBlock(mesId, m);
     await c.saveChat();
     await c.eventSource.emit(c.event_types.MESSAGE_EDITED, mesId);

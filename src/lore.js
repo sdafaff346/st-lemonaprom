@@ -90,16 +90,18 @@ export async function collectLore(char, settings = getSettings()) {
     const c = ctx();
     const sources = await lorebookSources(char, settings);
     const raw = [];
+    let linked = false; // the card's own linked book was really read
     for (const src of sources) {
         try {
             const data = await c.loadWorldInfo?.(src.name);
+            if (src.kind === 'character' && data?.entries) linked = true;
             for (const e of entryList(data)) raw.push({ ...e, book: src.name, kind: src.kind });
         } catch (e) {
             console.warn(LOG, `lorebook "${src.name}" could not be loaded`, e);
         }
     }
-    // A card whose book was never imported still carries it inside the card
-    if (!char.data?.extensions?.world) {
+    // A card whose book was never imported (or whose linked book is gone) still carries it inside the card
+    if (!linked) {
         for (const e of embeddedEntries(char)) raw.push({ ...e, book: `${char.name} (카드 내장)`, kind: 'character' });
     }
 

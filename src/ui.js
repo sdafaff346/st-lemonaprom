@@ -3,17 +3,17 @@
 // any SillyTavern theme (dark themes included), so colours never depend on the user's theme.
 
 import { listProfiles } from './api.js';
-import { decorateRecent, fixableIssues, fixMessage, scanMessage, TYPE_LABEL, undoFix } from './bans.js';
+import { decorateRecent, fixableIssues, fixMessage, scanMessage, TYPE_LABEL, undoFix, undoText } from './bans.js';
 import { chatIdentity, clamp, ctx, currentCharacter, defaultSettings, ensureFullCharacter, esc, getSettings, guarded, LIMITS, readCharData, requireCharacter, safeSub, saveSettings, state, toast } from './core.js';
 import { presetModes, refreshInjection } from './inject.js';
 import { syncModelToggles } from './autotoggle.js';
 import { emptyMember, KIND_LABELS, KIND_SHORT, KINDS, MEMBER_FIELDS } from './cast.js';
 import { analyzeChatEvolution, analyzeCurrentCharacter, buildInsightPrompt, deleteChatProfile, deleteProfile, emptyPair, emptyRelation, isLongChatOnCard, LAYER_FIELDS, loadChatProfile, loadProfile, normalizeProfile, saveChatProfile, saveProfile, storyLength } from './insight.js';
 import { readMvuState } from './mvu.js';
-import { applyCharacterToggles, clearTogglesForCharacter, currentModelName, describeChanges, detectLemona, FLAG_LABELS, healthCheck, inactiveReason, isActive, MODEL_FAMILIES, MODEL_LABEL, MODEL_NAME, modelFamily, modelTitle, modelToggleIds, readToggles, REASONING_LEVELS, REASONING_MODEL_DEFAULT, REASONING_RECOMMENDED, reasoningLabel, reasoningPick, reasoningReach, recommendationChanges, saveTogglesForCharacter, selectInGroup, setToggles } from './preset.js';
+import { applyCharacterToggles, clearTogglesForCharacter, currentModelName, describeChanges, detectLemona, FLAG_LABELS, healthCheck, inactiveReason, isActive, MODEL_FAMILIES, MODEL_LABEL, MODEL_NAME, modelFamily, modelTitle, modelToggleIds, moodAvailable, readToggles, REASONING_LEVELS, REASONING_MODEL_DEFAULT, REASONING_RECOMMENDED, reasoningLabel, reasoningPick, reasoningReach, recommendationChanges, saveTogglesForCharacter, selectInGroup, setToggles } from './preset.js';
 import { analyzeHabits, detectRepeats, getHabits, pruneHabits, setHabits } from './repeat.js';
 
-const VERSION = '2.3.0';
+const VERSION = '2.3.1';
 
 // ================================================================ small building blocks
 
@@ -66,7 +66,7 @@ function reasoningReachText() {
     if (!MODEL_FAMILIES.includes(family)) return model ? `지금 모델(${model})은 레모나 모델 토글이 있는 Gemini가 아니라서 추론 단계를 건드리지 않아요.` : '';
     const reach = reasoningReach(model);
     const name = modelTitle(family);
-    if (reach === 'none') return `⚠️ 지금 연결(Google AI Studio·Vertex AI)에서는 실리태번이 ${name}에 추론 단계를 보내지 않아요. 그래서 모델 기본값(${REASONING_MODEL_DEFAULT[family]})으로 돌아요. 고른 단계를 쓰려면 OpenRouter나 사용자 지정(OpenAI 호환) 연결을 써 주세요.`;
+    if (reach === 'none') return `⚠️ 지금 연결(Google AI Studio·Vertex AI)에서는 실리태번이 ${name}에 추론 단계를 보내지 않아요. 그래서 모델 기본값(${REASONING_MODEL_DEFAULT[family]})으로 돌아요. 고른 단계를 쓰려면 실리태번을 1.20.0 이상으로 업데이트하거나, OpenRouter나 사용자 지정(OpenAI 호환) 연결을 써 주세요.`;
     if (reach === 'direct') return s.model_reasoning_send ? `지금 ${name}: ${reasoningLabel(family)} 단계를 요청에 넣어 보내요.` : `⚠️ "요청에 직접 넣기"가 꺼져 있어서, 이 연결에서는 ${name}에 고른 단계가 안 갈 수 있어요.`;
     if (reach === 'st') return `지금 ${name}: ${reasoningLabel(family)} 단계로 보내요.`;
     return `지금 ${name}: ${reasoningLabel(family)}.`;
@@ -108,14 +108,14 @@ function leanLabel(p) {
     return '팽팽해요';
 }
 
-const BOT_LABEL = { original: '1차봇 오리지널', motif: '1차봇 모티브', korean: '2차봇 한국 장르', japanese: '2차봇 일본 애니·만화·게임', western: '2차봇 서양 장르' };
+const BOT_LABEL = { original: '1차봇 오리지널', motif: '1차봇 모티브', korean: '2차봇 한국 장르', japanese: '2차봇 일본 애니·만화·게임', chinese: '2차봇 중국 무협·선협·삼국지', western: '2차봇 서양 장르' };
 const MOOD_LABEL = { none: '분위기 없음', slow: '썸·밀당', comedy: '일상 코미디', tense: '긴장·스릴러', work: '사건·일 중심' };
 
 function recommendSummary(rec) {
     if (!rec) return [];
     const parts = [];
     if (rec.bot_type) parts.push(BOT_LABEL[rec.bot_type] + (rec.canon ? ` (${rec.canon})` : ''));
-    if (rec.mood && rec.mood !== 'none') parts.push(MOOD_LABEL[rec.mood]);
+    if (rec.mood && rec.mood !== 'none' && moodAvailable(rec.mood)) parts.push(MOOD_LABEL[rec.mood]);
     for (const [k, label] of Object.entries(FLAG_LABELS)) if (rec[k]) parts.push(label);
     return parts;
 }
@@ -745,8 +745,7 @@ export async function openToggles() {
                 if (seg) {
                     await selectInGroup(seg.dataset.segGroup, seg.dataset.segId || null);
                 } else if (e.target.closest('[data-save-char]')) {
-                    await guarded('toggles-save', saveTogglesForCharacter);
-                    toast('success', '이 캐릭터용 토글 세트를 저장했어요.');
+                    if (await guarded('toggles-save', saveTogglesForCharacter)) toast('success', '이 캐릭터용 토글 세트를 저장했어요.');
                 } else if (e.target.closest('[data-clear-char]')) {
                     const back = await guarded('toggles-clear', clearTogglesForCharacter);
                     toast('info', back ? `저장된 토글 세트를 지우고 원래 토글로 되돌렸어요 (${back}개).` : '저장된 토글 세트를 지웠어요.');
@@ -799,7 +798,7 @@ export async function openBanReport(mesId) {
         .join('');
     const buttons = [];
     if (fixable) buttons.push({ text: `AI로 고치기 (${fixable})`, icon: 'fa-wand-magic-sparkles', result: FIX });
-    if (m.extra?.lemona_original) buttons.push({ text: '고치기 전으로', icon: 'fa-rotate-left', result: UNDO });
+    if (undoText(m)) buttons.push({ text: '고치기 전으로', icon: 'fa-rotate-left', result: UNDO });
     const body = scan.issues.length
         ? `<div class="lmc-tags">${summary}</div>
            <ul class="lmc-issues">${rows}</ul>

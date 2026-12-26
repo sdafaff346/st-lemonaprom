@@ -13,7 +13,7 @@ export const LAYER_FIELDS = Object.freeze([
     { key: 'self_deception', label: '스스로 믿는 착각', help: '이야기가 흔들 수 있는 믿음' },
 ]);
 
-const BOT_TYPES = ['original', 'motif', 'korean', 'japanese', 'western'];
+const BOT_TYPES = ['original', 'motif', 'korean', 'japanese', 'chinese', 'western'];
 const MOODS = ['none', 'slow', 'comedy', 'tense', 'work'];
 const FLAGS = ['harsh', 'gentle', 'romcom', 'angst', 'multi_cast', 'foreign_speaker'];
 
@@ -262,7 +262,7 @@ function analysisSystemPrompt(settings, forcedKind = null) {
         '   Leave the array empty when the card and lorebook name nobody like that.',
         '4. base_crack: integer 0-100, how much of the inner layer normally leaks through the surface at the start of a story (0 = perfectly masked, 100 = wears their heart on their sleeve).',
         '5. recommend — which writing-preset switches fit this card:',
-        '   - bot_type: "original" (the card\'s own original character), "motif" (inspired by an existing work but not that canon), "korean" / "japanese" (anime, manga, or game) / "western" (a fan-work character from an existing Korean / Japanese anime-manga / Western work).',
+        '   - bot_type: "original" (the card\'s own original character), "motif" (inspired by an existing work but not that canon), "korean" / "japanese" (anime, manga, or game) / "chinese" (wuxia, xianxia, Three Kingdoms) / "western" (a fan-work character from an existing Korean / Japanese anime-manga / Chinese / Western work).',
         '   - canon: the name of the original work for a fan-work character, otherwise "".',
         '   - mood: "none", "slow" (slow-burn flirting), "comedy" (everyday comedy), "tense" (thriller tension) or "work" (case- or job-driven); "none" unless the card clearly sets one.',
         '   - harsh: true if being rude, cruel, selfish or contemptuous is core to them. gentle: true if gentle, courteous kindness is core to them. Never both.',

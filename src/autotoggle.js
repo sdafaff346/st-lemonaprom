@@ -74,7 +74,7 @@ async function settle() {
     if (!isActive() || !detectLemona()) return;
     const s = getSettings();
     // Same preset loaded again with its toggles kept: nothing to redo but the model toggles
-    if (preset && !seen?.kept) {
+    if (preset && (seen?.changed || !seen?.kept)) {
         if (seen?.changed) resetForNewPreset();
         if (s.toggles_auto_apply && currentCharacter()) {
             try {
@@ -95,7 +95,8 @@ async function settle() {
 function onPresetBefore(data) {
     const s = getSettings();
     const same = !!data?.presetName && data.presetName === data.presetNameBefore;
-    reload = { kept: false, changed: !same };
+    // Two loads can land in one settle (a switch, then a profile re-selecting it): the switch still counts
+    reload = { kept: false, changed: !same || !!(pendingPreset && reload?.changed) };
     if (!same || !s.enabled || !s.toggles_keep_on_reload || !detectLemona()) return;
     const pick = list => (Array.isArray(list) ? list.find(o => Number(o.character_id) === 100001) ?? list[0] : null);
     const now = pick(ctx().chatCompletionSettings?.prompt_order)?.order;
@@ -127,6 +128,13 @@ export function scheduleSettle({ preset = false } = {}) {
     if (preset) pendingPreset = true;
     clearTimeout(timer);
     timer = setTimeout(() => queue(settle), SETTLE_MS);
+}
+
+/** Finishes a preset switch that is still waiting, so a chat opened right after it starts from the new preset. */
+export function settlePending() {
+    if (!timer || !pendingPreset) return running;
+    clearTimeout(timer);
+    return queue(settle);
 }
 
 /** Runs any pending settle now and checks the model once more; awaited before a generation. */

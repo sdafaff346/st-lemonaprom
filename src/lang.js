@@ -113,6 +113,7 @@ export function koSpacingRegex(phrase) {
 export const KO_FALSE_FRIENDS = {
     // 적의(敵意, hostility) vs 적의(敵 + 의, "the enemy's"): hostility comes with its own verbs
     적의: (tok, next) => tok === '적의' && !/^(?:어린|서린|가득|섞|담|품|띤|드러|번뜩|이글|품은)/.test(next),
+    미세: tok => tok.startsWith('미세먼지'),
     가중: tok => tok.startsWith('가중치'),
     구축: tok => tok.startsWith('구축함'),
     전가: (tok, next) => tok.startsWith('전가의') && next.startsWith('보도'), // 전가의 보도 (傳家寶刀)

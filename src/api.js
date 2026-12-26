@@ -1,6 +1,6 @@
 // Side API calls: a Connection Manager profile if one is chosen, otherwise the main API.
 
-import { CancelledError, ctx, getSettings, LOG, sideMaxTokens, state } from './core.js';
+import { CancelledError, ctx, getSettings, LOG, safeSub, sideMaxTokens, state } from './core.js';
 
 /** [{ id, name }] of usable connection profiles, or [] when Connection Manager is off. */
 export function listProfiles() {
@@ -69,12 +69,22 @@ async function viaProfile(c, s, system, user, maxTokens) {
 }
 
 /**
+ * generateRaw runs SillyTavern's whole macro engine over what it is given, so a {{setvar}} or {{random}}
+ * inside a card, lorebook or chat would really run. Names are filled in here and the rest is defused.
+ */
+function inert(text) {
+    return safeSub(text).replace(/\{\{/g, '{ {').trim();
+}
+
+/**
  * @param {string} system
  * @param {string} user
  * @param {{ maxTokens?: number }} [opts]
  * @returns {Promise<string>}
  */
 export async function sideGenerate(system, user, opts = {}) {
+    system = inert(system);
+    user = inert(user);
     const s = getSettings();
     const maxTokens = Number(opts.maxTokens) || sideMaxTokens();
     const c = ctx();

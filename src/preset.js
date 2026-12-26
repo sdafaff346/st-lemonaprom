@@ -15,6 +15,7 @@ export const RECOMMEND_MAP = Object.freeze({
         motif: '모티브',
         korean: '한국 장르',
         japanese: '일본',
+        chinese: '중국', // v8.6+ 「중국 무협·선협·삼국지」
         western: '서양',
     },
     mood: {
@@ -276,7 +277,9 @@ export function healthCheck() {
     const statusGroup = groups.find(g => g.label === '상태창');
     const status = statusGroup ? { enabled: statusGroup.options.some(o => o.enabled) } : byWord('상태창');
     if (characterResetOn()) out.push({ level: 'info', text: '🔧 캐해 리셋이 켜져 있어요. 캐릭터가 돌아오면 다시 꺼 주세요. 켜 둔 동안 캐해 메모는 "채팅이 우선" 대신 카드 쪽으로 맞춰 넣어요.' });
-    if (messenger?.enabled && status?.enabled) out.push({ level: 'warn', text: '메신저 모드와 상태창이 같이 켜져 있어요. 메신저 모드에서는 상태창을 꺼 주세요.' });
+    // Status windows that say what to do in messenger mode (v8.3, v9.4+) are made to be used together
+    const statusKnowsMessenger = (statusGroup?.options ?? []).some(o => o.enabled && /messenger mode/i.test(promptById(o.id)?.content ?? ''));
+    if (messenger?.enabled && status?.enabled && !statusKnowsMessenger) out.push({ level: 'warn', text: '메신저 모드와 상태창이 같이 켜져 있어요. 메신저 모드에서는 상태창을 꺼 주세요.' });
 
     // 🔷 Argon / 🔶 Carbon / 🟣 Neon / ⚪ Hydrogen compatibility: one per Gemini 4 variant, only one at a time
     const mt = modelToggles();
@@ -306,7 +309,7 @@ export function healthCheck() {
     // v2.2: the picked thinking level cannot reach a Gemini 4 model on Google AI Studio / Vertex AI
     if (getSettings().model_auto_reasoning && model && reasoningReach(model) === 'none') {
         const family = modelFamily(model);
-        out.push({ level: 'info', text: `지금 연결에서는 실리태번이 ${modelTitle(family)}에 추론 단계를 보내지 않아서 모델 기본값(${REASONING_MODEL_DEFAULT[family]})으로 돌아요. 고른 단계를 쓰려면 OpenRouter나 사용자 지정(OpenAI 호환) 연결로 바꿔 주세요.` });
+        out.push({ level: 'info', text: `지금 연결에서는 실리태번이 ${modelTitle(family)}에 추론 단계를 보내지 않아서 모델 기본값(${REASONING_MODEL_DEFAULT[family]})으로 돌아요. 고른 단계를 쓰려면 실리태번을 1.20.0 이상으로 업데이트하거나, OpenRouter나 사용자 지정(OpenAI 호환) 연결로 바꿔 주세요.` });
     }
     if (state.mvu && /Output only the story/.test(presetPromptContent('lm_think'))) {
         out.push({ level: 'info', text: 'MVU 감지: 추론의 "Output only the story" 줄은 확장이 보낼 때마다 "본문 뒤 변수 블록"으로 바꿔서 보내요.' });
@@ -474,6 +477,7 @@ export async function saveTogglesForCharacter() {
     await writeCharData({ toggles: { ...snapshotToggles(), [PRESET_KEY]: currentPresetName() } });
     s.toggle_set_active = true;
     saveSettings();
+    return true;
 }
 
 export async function clearTogglesForCharacter() {
@@ -609,18 +613,22 @@ export function setReasoning(value) {
     return true;
 }
 
-// SillyTavern 1.19.1 turns reasoning_effort into a Gemini thinking level only for 2.5 / 3.x model names
+// SillyTavern up to 1.19.x turns reasoning_effort into a Gemini thinking level only for 2.5 / 3.x model names
 // (chat-completions.js isThinkingConfigModel). For a Gemini 4 id on Google AI Studio / Vertex AI it
-// sends no thinking setting at all, and the custom (OpenAI-compatible) source forwards reasoning_effort
+// sends no thinking setting at all (1.20.0+ does send it: getGeminiThinkingLevel), and the custom (OpenAI-compatible) source forwards reasoning_effort
 // only for OpenAI's own models. OpenRouter forwards it for every model.
 const ST_GEMINI_THINKING = m => (/^gemini-2.5-(flash|pro)/.test(m) && !/-image(-preview)?$/.test(m)) || /^gemini-3[.\d]*-(flash|pro)/.test(m);
+const ST_GEMINI4_THINKING = () => {
+    const [major, minor] = state.stVersion.split('.').map(Number);
+    return major > 1 || (major === 1 && minor >= 20);
+};
 const NATIVE_GOOGLE = new Set(['makersuite', 'vertexai']);
 
 /**
  * Whether the picked level actually reaches the model on this connection:
  *   'st'      SillyTavern sends it by itself
  *   'direct'  the extension adds it to the request (OpenRouter, custom endpoint) — needs model_reasoning_send
- *   'none'    nothing can carry it (Google AI Studio / Vertex AI with a Gemini 4 id): the model's default applies
+ *   'none'    nothing can carry it (Google AI Studio / Vertex AI with a Gemini 4 id before ST 1.20): the model's default applies
  *   ''        not a Gemini 4 model, or nothing to send
  */
 export function reasoningReach(model = currentModelName(), source = String(settingsObj()?.chat_completion_source ?? ''), settings = getSettings()) {
@@ -628,7 +636,7 @@ export function reasoningReach(model = currentModelName(), source = String(setti
     const pick = reasoningPick(family, settings);
     if (!pick || pick === 'keep' || pick === 'auto') return '';
     const id = String(model).replace(/^models\//, '');
-    if (NATIVE_GOOGLE.has(source)) return ST_GEMINI_THINKING(id) ? 'st' : 'none';
+    if (NATIVE_GOOGLE.has(source)) return ST_GEMINI4_THINKING() || ST_GEMINI_THINKING(id) ? 'st' : 'none';
     if (source === 'openrouter' || source === 'custom') return 'direct';
     return 'st';
 }
@@ -681,6 +689,13 @@ export function applyThinkingLevel(data, settings = getSettings()) {
 
 function findByWord(list, word) {
     return list.find(x => (x.label ?? x.name ?? '').includes(word));
+}
+
+/** False when the active Lemona has no option for this mood (v9.4.5 dropped 썸 and 사건), so it is not offered. */
+export function moodAvailable(mood) {
+    const g = detectLemona() ? readToggles().groups.find(x => x.label === '분위기') : null;
+    const word = RECOMMEND_MAP.mood[mood];
+    return !g || !word || !!findByWord(g.options, word);
 }
 
 /** Turns an analysis `toggles` object into concrete Prompt Manager changes. */

@@ -82,6 +82,7 @@ export const state = {
     sidePrompts: new Set(), // system prompts of our own side generations in flight
     lastGenType: null,
     promptStats: null, // v2.2.1: how much recent chat the last assembled Lemona prompt carried
+    stVersion: '', // v2.3.1: SillyTavern version, read once at startup ('' = could not be read)
     habitsDropped: 0, // v2.3: AI habits dropped because recent replies no longer show them
 };
 
@@ -135,8 +136,8 @@ export function safeSub(text) {
     const charName = c.name2 ?? currentCharacter()?.char?.name ?? '{{char}}';
     const userName = c.name1 ?? '{{user}}';
     return String(text ?? '')
-        .replace(/\{\{\s*char\s*\}\}|<bot>|<char>/gi, charName)
-        .replace(/\{\{\s*user\s*\}\}|<user>/gi, userName);
+        .replace(/\{\{\s*char\s*\}\}|<bot>|<char>/gi, () => charName) // a function, so a name holding $ is not read as a pattern
+        .replace(/\{\{\s*user\s*\}\}|<user>/gi, () => userName);
 }
 
 export function saveSettings() {
@@ -289,16 +290,28 @@ export function readCharData() {
     const cur = currentCharacter();
     const ext = cur?.char?.data?.extensions ?? {};
     const data = ext[EXT_FIELD] && typeof ext[EXT_FIELD] === 'object' ? { ...ext[EXT_FIELD] } : {};
-    if (!data.insight && ext[LEGACY_FIELD]) data.insight = ext[LEGACY_FIELD];
+    // null = deleted by the user, so the old field must not bring it back
+    if (data.insight === undefined && ext[LEGACY_FIELD]) data.insight = ext[LEGACY_FIELD];
     return data;
+}
+
+/** True when `next` puts an object where `prev` holds null (or another non-object), at any depth. */
+function fillsEmptySlot(prev, next) {
+    const isObj = x => !!x && typeof x === 'object' && !Array.isArray(x);
+    if (!isObj(prev) || !isObj(next)) return false;
+    return Object.keys(next).some(k => isObj(next[k]) && k in prev && (!isObj(prev[k]) || fillsEmptySlot(prev[k], next[k])));
 }
 
 export async function writeCharData(patch) {
     const cur = currentCharacter();
     if (!cur) throw new Error('1:1 채팅에서 캐릭터를 연 상태여야 해요.');
     const data = { ...readCharData(), ...patch };
-    for (const k of Object.keys(data)) if (data[k] === null) delete data[k];
+    // Deleted parts stay as null: SillyTavern merges this object into the card file, so a key that is
+    // simply left out keeps its old value there and comes back after a restart
+    const twice = fillsEmptySlot(cur.char.data?.extensions?.[EXT_FIELD], data);
     await ctx().writeExtensionField(cur.id, EXT_FIELD, data);
+    // SillyTavern's merge turns "null, then an object" into an empty {}; the second write fills it
+    if (twice) await ctx().writeExtensionField(cur.id, EXT_FIELD, data);
 }
 
 export function requireCharacter() {

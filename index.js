@@ -1,5 +1,5 @@
 /**
- * 레모나 도우미 (Lemona Companion) — SillyTavern extension for the 레모나 preset (v9.2 base).
+ * 레모나 도우미 (Lemona Companion) — SillyTavern extension for the 레모나 preset (v9.4.5 base).
  *
  * 1. 캐해: two-layer reading + colliding value pairs, spliced after </realism> and into <thinkingProcess>
  * 2. MVU: stat_data.캐해 dynamic layer (mask crack, per-pair lean)
@@ -12,8 +12,8 @@
  * UI text is Korean; every string the model reads is English.
  */
 
-import { afterCharacterToggles, flushSettle, registerAutoToggle, scheduleSettle } from './src/autotoggle.js';
-import { decorateMessage, decorateRecent, fixableIssues, fixMessage, scanMessage, stillGenerating } from './src/bans.js';
+import { afterCharacterToggles, flushSettle, registerAutoToggle, scheduleSettle, settlePending } from './src/autotoggle.js';
+import { decorateMessage, decorateRecent, fixableIssues, fixMessage, scanMessage, stillGenerating, undoText } from './src/bans.js';
 import { ctx, currentCharacter, ensureFullCharacter, getSettings, LOG, safeSub, state, toast } from './src/core.js';
 import { insightForPrompt, onPromptReady, refreshInjection } from './src/inject.js';
 import { buildInsightPrompt } from './src/insight.js';
@@ -32,7 +32,7 @@ async function maybeAutoFix(mesId) {
     const id = Number(mesId);
     if (id !== lastReplyId()) return;
     const m = ctx().chat?.[id];
-    if (!m || m.extra?.lemona_original) return; // already fixed once
+    if (!m || undoText(m)) return; // already fixed once
     if (stillGenerating(m)) return; // another extension is still filling this reply in
     const scan = scanMessage(id);
     if (scan && fixableIssues(scan.issues).length) await fixMessage(id);
@@ -114,10 +114,11 @@ function registerCommand() {
 async function onChatChanged() {
     state.habitsDropped = 0;
     await ensureFullCharacter();
+    await settlePending();
     detectLemona();
-    if (isActive() && getSettings().toggles_auto_apply && currentCharacter()) {
+    if (isActive() && getSettings().toggles_auto_apply && (currentCharacter() || ctx().groupId)) {
         try {
-            // The character's set, or the user's own toggles back when this character has none
+            // The character's set, or the user's own toggles back when this character (or a group) has none
             await applyTogglesForChat();
         } catch (e) {
             console.warn(LOG, 'auto toggle apply failed', e);
@@ -128,12 +129,24 @@ async function onChatChanged() {
     setTimeout(() => decorateRecent(openBanReport), 300);
 }
 
+/** Which SillyTavern this is: 1.20.0+ sends Gemini 4 thinking levels on Google's own connections. */
+async function readVersion() {
+    try {
+        const { displayVersion } = await import('/script.js');
+        state.stVersion = String(displayVersion ?? '').match(/\d+\.\d+\.\d+/)?.[0] ?? '';
+        updateStatus();
+    } catch (e) {
+        console.debug(LOG, 'SillyTavern version not readable', e);
+    }
+}
+
 function init() {
     getSettings();
     detectLemona();
     mountSettings();
     addMenuButtons();
     registerCommand();
+    readVersion();
 
     const { eventSource, event_types } = ctx();
     eventSource.on(event_types.CHAT_CHANGED, onChatChanged);
@@ -179,9 +192,10 @@ function init() {
     if (event_types.OAI_PRESET_CHANGED_AFTER) eventSource.on(event_types.OAI_PRESET_CHANGED_AFTER, () => applyActiveState({ announce: true }));
     // SETTINGS_UPDATED fires on every settings save, so only react when active/inactive actually flipped
     if (event_types.SETTINGS_UPDATED) eventSource.on(event_types.SETTINGS_UPDATED, () => syncActiveState());
-    eventSource.on(event_types.CHARACTER_MESSAGE_RENDERED, mesId => {
+    eventSource.on(event_types.CHARACTER_MESSAGE_RENDERED, (mesId, type) => {
         decorate(mesId);
         updateStatus();
+        if (type === 'first_message') return; // the card's own greeting is not a new reply to rewrite
         // Not awaited: whoever emitted this (SillyTavern, or a background-reply extension putting a
         // finished reply in place) is waiting to save the chat, and a rewrite takes seconds.
         // fixMessage re-checks the chat and the message before it writes anything.
