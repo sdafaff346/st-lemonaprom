@@ -11,9 +11,10 @@ import { emptyMember, KIND_LABELS, KIND_SHORT, KINDS, MEMBER_FIELDS } from './ca
 import { analyzeChatEvolution, analyzeCurrentCharacter, buildInsightPrompt, deleteChatProfile, deleteProfile, emptyPair, emptyRelation, isLongChatOnCard, LAYER_FIELDS, loadChatProfile, loadProfile, normalizeProfile, saveChatProfile, saveProfile, storyLength } from './insight.js';
 import { readMvuState } from './mvu.js';
 import { applyCharacterToggles, clearTogglesForCharacter, currentModelName, currentPresetName, describeChanges, detectLemona, FLAG_LABELS, healthCheck, inactiveReason, isActive, migrateSet, migrationPlan, MODEL_FAMILIES, MODEL_LABEL, MODEL_NAME, modelFamily, modelTitle, modelToggleIds, moodAvailable, readToggles, REASONING_LEVELS, REASONING_MODEL_DEFAULT, REASONING_RECOMMENDED, reasoningLabel, reasoningPick, reasoningReach, recommendationChanges, saveTogglesForCharacter, selectInGroup, setToggles, staleSet } from './preset.js';
-import { analyzeHabits, detectRepeats, getHabits, pruneHabits, setHabits } from './repeat.js';
+import { analyzeHabits, breakerIdle, checkTraits, decideRepeat, getHabits, pruneHabits, reviewHabits, reviewRepeats, setHabits } from './repeat.js';
+import { traitRecords, undecide } from './traits.js';
 
-const VERSION = '2.5.0';
+const VERSION = '2.6.0';
 
 // ================================================================ small building blocks
 
@@ -993,7 +994,7 @@ function settingsHtml() {
     const repeat = card(
         '🔁',
         '반복 끊기',
-        '이 채팅의 버릇을 다음 답에서 피하기',
+        '이 채팅의 버릇을 다음 답에서 피하기 <b id="lmc_repeat_count" class="lmc-ask-count" style="display:none"></b>',
         `${switchRow('lmc_repeat_enabled', '반복 표현 피하게 하기')}
         ${numberRow('lmc_repeat_window', '살펴볼 최근 답 수', 3, 20)}
         ${numberRow('lmc_repeat_min', '몇 번부터 반복으로', 2, 10)}
@@ -1242,6 +1243,7 @@ function bindSettings() {
         refreshInjection();
     });
     $('#lmc_habits_clear').on('click', () => {
+        state.habitsDropped = 0;
         setHabits([]);
         refreshInjection();
     });
@@ -1251,6 +1253,88 @@ function bindSettings() {
         setHabits(list);
         refreshInjection();
     });
+    $('#lmc_repeat_list').on('click', '[data-pick]', function () {
+        const [where, i] = String($(this).attr('data-row')).split(':');
+        const item = shownRepeats[where]?.[Number(i)];
+        if (!item) return;
+        decideRepeat(item, String($(this).attr('data-pick')));
+        refreshInjection();
+        updateStatus();
+    });
+    $('#lmc_repeat_list').on('click', '[data-undecide]', function () {
+        const r = traitRecords().filter(x => x.pick)[Number($(this).attr('data-undecide'))];
+        if (!r) return;
+        undecide(r.kind, r.key);
+        refreshInjection();
+        updateStatus();
+    });
+    $('#lmc_repeat_list').on('click', '[data-check-traits]', async () => {
+        if (!requireActive()) return;
+        await checkTraits();
+        refreshInjection();
+        updateStatus();
+    });
+}
+
+// ---------------------------------------------------------------- repeat list
+
+const REPEAT_TAG = { opening: '첫 문장', closing: '끝 문장', question: '끝맺음', move: '비슷한 버릇', habit: 'AI 버릇' };
+let shownRepeats = { ask: [], avoid: [] }; // the rows on screen, so a button press finds its item
+
+/** v2.6: a repeat the card may explain, with where it is written and the two answers. */
+function askRow(r, i) {
+    const quote = r.trait?.quote ? `${r.trait.quote.slice(0, 90)}${r.trait.quote.length > 90 ? '…' : ''}` : '';
+    const from = r.trait ? `<small><b>${esc(["카드", "캐해"].includes(r.trait.source) ? r.trait.source : `카드 ${r.trait.source}`)}</b> ${quote ? `“${esc(quote)}”` : '같은 말이 있어요'}</small>` : '';
+    const ai = r.ai ? `<small><b>AI 확인</b> ${r.ai === 'trait' ? '캐릭터 특성' : '글버릇'}${r.why ? ` · ${esc(r.why)}` : ''}</small>` : '';
+    return `
+    <div class="lmc-item lmc-ask">
+        <div class="lmc-ask-top"><span class="lmc-tag${r.kind === 'habit' ? ' lmc-tag-ai' : ''}">${REPEAT_TAG[r.kind] ?? `${r.count}회`}</span><span class="lmc-item-text">${esc(r.kind === 'habit' ? r.habit : r.phrase)}${from}${ai}</span></div>
+        <div class="lmc-ask-btns">
+            <button type="button" class="lmc-btn lmc-btn-ghost" data-pick="keep" data-row="ask:${i}">특성이니 두기</button>
+            <button type="button" class="lmc-btn lmc-btn-ghost" data-pick="avoid" data-row="ask:${i}">반복으로 보고 피하기</button>
+        </div>
+    </div>`;
+}
+
+function avoidRow(r, i) {
+    if (r.kind === 'habit') {
+        return `<div class="lmc-item"><span class="lmc-tag lmc-tag-ai">AI 버릇</span><span class="lmc-item-text">${esc(r.habit)}${r.example ? `<small>“${esc(r.example)}”</small>` : ''}</span><button type="button" class="lmc-icon-btn" title="지우기" aria-label="이 버릇 지우기" data-del-habit="${r.index}"><i class="fa-solid fa-xmark"></i></button></div>`;
+    }
+    const keep = r.key ? `<button type="button" class="lmc-icon-btn" title="캐릭터 특성이니 두기" aria-label="캐릭터 특성이니 두기" data-pick="keep" data-row="avoid:${i}"><i class="fa-solid fa-xmark"></i></button>` : '';
+    return `<div class="lmc-item"><span class="lmc-tag">${REPEAT_TAG[r.kind] ?? `${r.count}회`}</span><span class="lmc-item-text">${esc(r.phrase)}${r.kind === 'move' ? `<small>최근 답 ${r.count}개에 나왔어요</small>` : ''}</span>${keep}</div>`;
+}
+
+function renderRepeats(cur) {
+    const on = !!getSettings().repeat_enabled;
+    if (cur) pruneHabits();
+    const found = on && cur ? reviewRepeats() : { avoid: [], ask: [] };
+    const habits = cur ? reviewHabits() : { send: [], ask: [] };
+    const ask = [...found.ask, ...habits.ask];
+    const avoid = [...habits.send, ...found.avoid];
+    shownRepeats = { ask, avoid };
+    const decided = cur ? traitRecords().filter(r => r.pick) : [];
+    const idle = breakerIdle();
+    const open = !!$('#lmc_repeat_list details').prop('open');
+    const html = [];
+    if (ask.length) {
+        html.push(`<div class="lmc-list-head">캐릭터 특성일까요? 골라 주세요</div><p class="lmc-hint">카드 때문에 나올 수밖에 없는 말일 수 있어요. 고르기 전에는 피하게 하지 않아요.</p>${ask.map(askRow).join('')}`);
+    }
+    if (avoid.length) {
+        const note = idle === 'off' ? '「반복 표현 피하게 하기」를 켜야 AI에게 알려요.' : idle === 'preset' ? '프리셋의 「🧹 반복 끊기」가 켜져 있는 동안은 보내지 않아요.' : '';
+        html.push(`<div class="lmc-list-head">다음 답에서 피할 것</div>${note ? `<p class="lmc-hint">${note}</p>` : ''}${avoid.map(avoidRow).join('')}`);
+    }
+    if (found.ask.length || found.avoid.some(r => r.key && !r.picked)) {
+        const busy = state.busy.has('traits');
+        html.push(`<div class="lmc-btn-row"><button type="button" class="lmc-btn lmc-btn-leaf${busy ? ' is-busy' : ''}" data-check-traits${busy ? ' disabled' : ''}><i class="fa-solid fa-user-check"></i> ${busy ? '확인 중…' : '특성인지 AI로 한 번 더 확인'}</button></div>`);
+    }
+    if (!html.length) html.push(`<p class="lmc-empty">${ctx().groupId ? '그룹에서는 답할 차례인 멤버의 답끼리만 비교해요. 1:1 채팅에서 고른 것도 그대로 지켜요.' : on ? '지금은 피할 반복이 없어요.' : '꺼져 있어요. 켜면 최근 답에서 반복을 찾아요.'}</p>`);
+    if (state.habitsDropped) html.push(`<p class="lmc-hint">최근 답에 더는 안 보여서 AI 버릇 ${state.habitsDropped}개를 뺐어요.</p>`);
+    if (decided.length) {
+        const rows = decided.map((r, i) => `<div class="lmc-item"><span class="lmc-tag${r.pick === 'keep' ? ' lmc-tag-ai' : ''}">${r.pick === 'keep' ? '특성' : '반복'}</span><span class="lmc-item-text">${esc(r.label)}</span><button type="button" class="lmc-icon-btn" title="고른 것 되돌리기" aria-label="고른 것 되돌리기" data-undecide="${i}"><i class="fa-solid fa-rotate-left"></i></button></div>`);
+        html.push(`<details class="lmc-decided"${open ? ' open' : ''}><summary>이 캐릭터에서 고른 것 ${decided.length}개</summary>${rows.join('')}</details>`);
+    }
+    $('#lmc_repeat_list').html(html.join(''));
+    $('#lmc_repeat_count').text(`고를 것 ${ask.length}`).toggle(ask.length > 0);
 }
 
 function sleepHtml(reason) {
@@ -1322,19 +1406,7 @@ export function updateStatus() {
     busyBtn('#lmc_analyze_chat', 'analyze', '채팅 반영 분석', '분석 중…');
     busyBtn('#lmc_habits_ai', 'habits', 'AI로 버릇 찾기', '찾는 중…');
 
-    const repeats = s.repeat_enabled && cur ? detectRepeats() : [];
-    if (cur) pruneHabits();
-    const habits = cur ? getHabits() : [];
-    const REPEAT_TAG = { opening: '첫 문장', closing: '끝 문장', question: '끝맺음', move: '비슷한 버릇' };
-    const rows = [
-        ...habits.map(
-            (h, i) =>
-                `<div class="lmc-item"><span class="lmc-tag lmc-tag-ai">AI 버릇</span><span class="lmc-item-text">${esc(h.habit)}${h.example ? `<small>“${esc(h.example)}”</small>` : ''}</span><button type="button" class="lmc-icon-btn" title="지우기" aria-label="이 버릇 지우기" data-del-habit="${i}"><i class="fa-solid fa-xmark"></i></button></div>`,
-        ),
-        ...repeats.map(r => `<div class="lmc-item"><span class="lmc-tag">${REPEAT_TAG[r.kind] ?? `${r.count}회`}</span><span class="lmc-item-text">${esc(r.phrase)}${r.kind === 'move' ? `<small>최근 답 ${r.count}개에 나왔어요</small>` : ''}</span></div>`),
-    ];
-    const dropped = state.habitsDropped ? `<p class="lmc-hint">최근 답에 더는 안 보여서 AI 버릇 ${state.habitsDropped}개를 뺐어요.</p>` : '';
-    $('#lmc_repeat_list').html((rows.length ? `<div class="lmc-list-head">다음 답에서 피할 것</div>${rows.join('')}` : `<p class="lmc-empty">${group ? '그룹에서는 답할 차례인 멤버의 답끼리만 비교해요.' : '지금은 피할 반복이 없어요.'}</p>`) + dropped);
+    renderRepeats(cur);
 }
 
 export function mountSettings() {

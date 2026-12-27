@@ -74,6 +74,7 @@ export const defaultSettings = Object.freeze({
     repeat_window: 6,
     repeat_min_count: 3,
     repeat_max_items: 5,
+    repeat_traits: {}, // v2.6: { [avatar]: records } — which repeats the user keeps as the character's own (traits.js)
 });
 
 export const state = {

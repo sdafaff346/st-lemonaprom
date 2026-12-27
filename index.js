@@ -1,5 +1,5 @@
 /**
- * 레모나 도우미 (Lemona Companion) — SillyTavern extension for the 레모나 preset (v9.4.5 base).
+ * 레모나 도우미 (Lemona Companion) — SillyTavern extension for the 레모나 preset (v9.4.11 base).
  *
  * 1. 캐해: two-layer reading + colliding value pairs, spliced after </realism> and into <thinkingProcess>
  * 2. MVU: stat_data.캐해 dynamic layer (mask crack, per-pair lean)
@@ -7,7 +7,8 @@
  *    🔷 Argon / 🔶 Carbon / 🟣 Neon / ⚪ Hydrogen / 🎈 Helium following the connected model, thinking level per model
  * 4. 금지어 검수: live 「🚫 금지단어」 rules, highlight, AI fix with undo; A-or-B questions and echoes shown only
  * 5. 반복 끊기: chat-specific breaker note built from recurring phrases, openings, closings and AI-found habits
- *    (words folded per language, characters for Chinese and Japanese; old habits retire on their own)
+ *    (words folded per language, characters for Chinese and Japanese; old habits retire on their own).
+ *    Repeats the card itself explains are held back until the user says whether they count
  *
  * UI text is Korean; every string the model reads is English.
  */
@@ -20,6 +21,7 @@ import { buildInsightPrompt } from './src/insight.js';
 import { readMvuState, watchForMvu } from './src/mvu.js';
 import { applyThinkingLevel, applyTogglesForChat, detectLemona, healthCheck, inactiveReason, isActive, rememberBaseline } from './src/preset.js';
 import { analyzeHabits } from './src/repeat.js';
+import { moveRecords } from './src/traits.js';
 import { addMenuButtons, applyActiveState, lastReplyId, mountSettings, openBanReport, openEditor, openMigrate, openToggles, reviewFixes, runAnalysis, runChatAnalysis, setPower, syncActiveState, updateStatus } from './src/ui.js';
 
 function decorate(mesId) {
@@ -204,9 +206,14 @@ function init() {
         }, 800);
     });
     for (const ev of [event_types.MESSAGE_UPDATED, event_types.MESSAGE_EDITED, event_types.MESSAGE_SWIPED].filter(Boolean)) {
-        eventSource.on(ev, mesId => setTimeout(() => decorate(mesId), 50));
+        eventSource.on(ev, mesId => setTimeout(() => {
+            decorate(mesId);
+            updateStatus(); // the repeat list reads the text that just changed
+        }, 50));
     }
     eventSource.on(event_types.MESSAGE_DELETED, () => updateStatus());
+    if (event_types.CHARACTER_RENAMED) eventSource.on(event_types.CHARACTER_RENAMED, (from, to) => moveRecords(from, to));
+    if (event_types.CHARACTER_DELETED) eventSource.on(event_types.CHARACTER_DELETED, data => moveRecords(data?.character?.avatar, null));
     document.addEventListener('lemona:busy', updateStatus);
     document.addEventListener('lemona:toggles', updateStatus);
     document.addEventListener('lemona:habits', updateStatus);

@@ -5,7 +5,7 @@ import { chatIdentity, ctx, getSettings, isReadableMessage, PROMPT_ROLE, PROMPT_
 import { activeProfile as pickProfile, buildInsightPrompt, isLongChatOnCard, thinkLineFor } from './insight.js';
 import { buildMvuRulesPrompt, mvuActive, MVU_OUTPUT_FORMAT, readMvuState } from './mvu.js';
 import { characterResetOn, detectLemona, fandomOn, isActive, modelToggles, presetBreakerOn } from './preset.js';
-import { buildBreakerNote, detectRepeats, getHabits, pruneHabits } from './repeat.js';
+import { buildBreakerNote, detectRepeats, pruneHabits, reviewHabits } from './repeat.js';
 
 const KEYS = Object.freeze({
     insight: 'lemona_insight',
@@ -79,7 +79,7 @@ export function refreshInjection() {
     if (s.repeat_enabled && speakingCharacter() && !(detectLemona() && presetBreakerOn())) {
         const group = !!c.groupId; // AI habits describe a whole chat, not one member
         if (!group) pruneHabits(); // v2.3: habits recent replies no longer show are not sent any more
-        const note = buildBreakerNote(detectRepeats(), group ? [] : getHabits());
+        const note = buildBreakerNote(detectRepeats(), group ? [] : reviewHabits().send);
         if (note) c.setExtensionPrompt(KEYS.breaker, sub(note), PROMPT_TYPE.IN_CHAT, 1, false, PROMPT_ROLE.system);
     }
     document.dispatchEvent(new CustomEvent('lemona:injected'));

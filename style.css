@@ -812,6 +812,53 @@
     font-size: 12px;
     color: var(--lmc-mute);
 }
+/* a repeat the card may explain: the question and its two answers */
+.lmc-ui .lmc-ask {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 8px;
+    background: var(--lmc-leaf-3);
+    border-color: var(--lmc-line);
+}
+.lmc-ui .lmc-ask-top {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+}
+.lmc-ui .lmc-ask .lmc-item-text {
+    overflow-wrap: anywhere;
+}
+.lmc-ui .lmc-ask .lmc-item-text small {
+    margin-top: 2px;
+    color: var(--lmc-ink-2);
+}
+.lmc-ui .lmc-ask-btns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.lmc-ui .lmc-ask-btns .lmc-btn {
+    flex: 1 1 130px;
+}
+.lmc-ui .lmc-ask-count {
+    display: inline-block;
+    padding: 0 7px;
+    font-size: 11px;
+    line-height: 18px;
+    color: #5a4a12;
+    background: var(--lmc-lemon);
+    border-radius: 999px;
+}
+.lmc-ui .lmc-decided {
+    margin-top: 8px;
+}
+.lmc-ui .lmc-decided summary {
+    padding: 6px 2px;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--lmc-ink-2);
+    cursor: pointer;
+}
 
 /* ---------------------------------------------------------------- popups */
 
