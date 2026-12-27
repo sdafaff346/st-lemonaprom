@@ -3,11 +3,13 @@
 // and only the people in the current scene go into the prompt.
 
 import { cleanText, ctx, getSettings, isStoryMessage, LIMITS, maskNonStory, toPercent } from './core.js';
+import { deepLines, normalizeDeep } from './deep.js';
 
 export const KINDS = Object.freeze(['single', 'multi', 'sim', 'rpg']);
 export const KIND_LABELS = Object.freeze({ single: '단일 캐릭터', multi: '다인봇', sim: '시뮬봇', rpg: 'RPG봇' });
 export const KIND_SHORT = Object.freeze({ single: '단일', multi: '다인', sim: '시뮬', rpg: 'RPG' });
 
+/** Boxes of a member read before v2.8; `role` is used by both. */
 export const MEMBER_FIELDS = Object.freeze([
     { key: 'role', label: '어떤 사람', help: '이야기 속 자리', max: () => LIMITS.role },
     { key: 'surface', label: '보여주는 모습', help: '남들이 보는 행동', max: () => LIMITS.member },
@@ -23,8 +25,9 @@ export function isCastKind(kind) {
     return normalizeKind(kind) !== 'single';
 }
 
-export function emptyMember() {
-    return { name: '', aliases: [], role: '', surface: '', inner: '', voice: '', pair: null, changed: '' };
+/** @param {boolean} [deep] with v2.8's lines instead of the older boxes */
+export function emptyMember(deep = true) {
+    return { name: '', aliases: [], role: '', surface: '', inner: '', voice: '', pair: null, changed: '', deep: deep ? { items: [] } : null };
 }
 
 function normalizeAliases(raw) {
@@ -51,9 +54,10 @@ export function normalizeCast(raw) {
             voice: cleanText(m?.voice, LIMITS.voice),
             pair: normalizePair(m?.pair),
             changed: cleanText(m?.changed, LIMITS.member),
+            deep: m?.deep ? normalizeDeep(m.deep, 'member') ?? { items: [] } : null, // null on members read before v2.8
         }))
         .filter(m => {
-            if (!m.name || seen.has(m.name) || !(m.role || m.surface || m.inner || m.voice)) return false;
+            if (!m.name || seen.has(m.name) || !(m.role || m.surface || m.inner || m.voice || m.deep?.items.length)) return false;
             seen.add(m.name);
             return true;
         })
@@ -120,8 +124,13 @@ function leanWord(a, b, lean) {
     return 'torn evenly';
 }
 
-function memberLine(m, soft) {
+function memberLine(m, soft, away) {
     const parts = [`- ${m.name}${m.role ? ` (${m.role})` : ''}`];
+    if (m.deep) {
+        const lines = deepLines(m.deep, { soft, group: 'member', away });
+        if (m.changed) lines.unshift(`- Changed in this story: ${m.changed}`);
+        return [`${parts[0]}${lines.length ? ':' : ''}`, ...lines.map(l => `  ${l}`)].join('\n');
+    }
     const bits = [];
     if (!soft && m.surface) bits.push(`Shows: ${m.surface}`);
     if (m.inner) bits.push(`Inside: ${m.inner}`);
@@ -149,7 +158,7 @@ export function buildCastPrompt(profile, { source = 'card', soft = false, text, 
     if (changes.length) out.push('', '[Changed in this story]', ...changes.map(t => `- ${t}`));
     if (kind !== 'multi') {
         const w = profile.world ?? {};
-        const worldLines = [w.stance && `- How the world treats people: ${w.stance}`, w.npc_rule && `- People not listed here: ${w.npc_rule}`].filter(Boolean);
+        const worldLines = profile.deep ? deepLines(profile.deep, { group: 'world' }) : [w.stance && `- How the world treats people: ${w.stance}`, w.npc_rule && `- People not listed here: ${w.npc_rule}`].filter(Boolean);
         if (worldLines.length) out.push('', '[World]', ...worldLines);
         if (profile.pairs?.length) {
             out.push('', '[Tensions in the world]');
@@ -162,9 +171,12 @@ export function buildCastPrompt(profile, { source = 'card', soft = false, text, 
     const cast = profile.cast ?? [];
     if (cast.length) {
         const { present, absent } = splitPresent(cast, kind, text);
-        if (present.length) out.push('', kind === 'multi' ? '[The group] Only the parts this scene touches:' : '[People in this scene]', ...present.map(m => memberLine(m, soft)));
+        const away = absent.flatMap(m => [m.name, ...m.aliases]);
+        if (present.length) out.push('', kind === 'multi' ? '[The group] Only the parts this scene touches:' : '[People in this scene]', ...present.map(m => memberLine(m, soft, away)));
         if (absent.length) out.push('', `[Not in this scene] ${absent.map(m => m.name).join(', ')}`);
     }
+    // Nothing ticked and nobody listed: a heading alone is only noise
+    if (out.length === 3) return '';
     out.push(`</${tag.split(' ')[0]}>`);
     return out.join('\n');
 }

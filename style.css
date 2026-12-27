@@ -854,6 +854,16 @@
     color: var(--lmc-ink-2);
     cursor: pointer;
 }
+/* a cast member's lines sit inside that person's box */
+.lmc-ui .lmc-dpart {
+    margin: 0 0 14px;
+}
+.lmc-ui .lmc-used {
+    flex: 0 0 auto;
+    font-size: 12px;
+    color: var(--lmc-mute);
+    white-space: nowrap;
+}
 /* grows with its text, so a line can be read without scrolling inside the box */
 .lmc-ui .lmc-ditem .lmc-textarea {
     field-sizing: content;

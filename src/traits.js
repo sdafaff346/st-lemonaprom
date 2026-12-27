@@ -42,7 +42,8 @@ export function cardParts(cur = speakingCharacter()) {
     const p = loadProfile(cur);
     if (p) {
         // "절대 안 할 행동" is the one part that lists what the character does not do
-        const deep = (p.deep?.items ?? []).filter(i => i.use && i.part !== 'never').map(i => i.text);
+        const shown = d => (d?.items ?? []).filter(i => i.use && i.part !== 'never').map(i => i.text);
+        const deep = p.kind === 'single' ? shown(p.deep) : p.cast.flatMap(m => shown(m.deep));
         add('캐해', [...deep, p.layers.surface, ...p.pairs.map(x => x.behavior), ...p.relations.map(r => r.shows), ...p.cast.flatMap(m => [m.surface, m.voice])].filter(Boolean).join('\n'), true);
     }
     return out;
