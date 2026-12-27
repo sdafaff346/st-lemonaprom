@@ -1,7 +1,7 @@
 /**
  * 레모나 도우미 (Lemona Companion) — SillyTavern extension for the 레모나 preset (v9.4.11 base).
  *
- * 1. 캐해: two-layer reading + colliding value pairs, spliced after </realism> and into <thinkingProcess>
+ * 1. 캐해: a reading of the card with its evidence (three passes), casts and worlds; spliced after </realism> and into <thinkingProcess>
  * 2. MVU: stat_data.캐해 dynamic layer (mask crack, per-pair lean)
  * 3. 토글 도우미: 택1 groups, health check, per-character toggle sets, analysis-based recommendations,
  *    🔷 Argon / 🔶 Carbon / 🟣 Neon / ⚪ Hydrogen / 🎈 Helium following the connected model, thinking level per model

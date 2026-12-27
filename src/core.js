@@ -26,6 +26,7 @@ export const defaultSettings = Object.freeze({
     // insight
     insight_module: true, // the whole 캐릭터 해석 feature; off = no analysis, no insight prompt, no MVU tracking
     insight_enabled: true,
+    insight_passes: 'deep', // v2.7: 'deep' = collect, write, edit (3 calls); 'quick' = 1 call
     insight_fallback_depth: 4,
     insight_think_line: false, // v8.0's 🔍 steps (Character, Inside) already cover it
     insight_think_carbon_off: true, // 🔶 Carbon asks for brief thinking: no extra checklist line there
@@ -155,6 +156,11 @@ export function clamp(v, lo, hi) {
 export function cleanText(value, max) {
     if (value === null || value === undefined) return '';
     return String(value).replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+/** Text reduced to its letters and digits, to look a quote up whatever its spacing and punctuation. */
+export function normalizeQuote(text) {
+    return String(text ?? '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 }
 
 export function toPercent(value, fallback) {

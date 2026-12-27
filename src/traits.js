@@ -8,6 +8,9 @@ import { ctx, getSettings, safeSub, saveSettings, speakingCharacter } from './co
 import { loadProfile } from './insight.js';
 import { isTechnicalEntry } from './lore.js';
 
+/** Labels of cardParts() for text the model reads. */
+export const CARD_LABEL_EN = Object.freeze({ 설명: 'Description', 성격: 'Personality', 시나리오: 'Scenario', '첫 인사말': 'First message', '다른 인사말': 'Another greeting', '대사 예시': 'Example dialogue', 캐해: 'Reading notes' });
+
 const MAX_RECORDS = 80; // per character
 
 /**
@@ -38,7 +41,9 @@ export function cardParts(cur = speakingCharacter()) {
     }
     const p = loadProfile(cur);
     if (p) {
-        add('캐해', [p.layers.surface, ...p.pairs.map(x => x.behavior), ...p.relations.map(r => r.shows), ...p.cast.flatMap(m => [m.surface, m.voice])].filter(Boolean).join('\n'), true);
+        // "절대 안 할 행동" is the one part that lists what the character does not do
+        const deep = (p.deep?.items ?? []).filter(i => i.use && i.part !== 'never').map(i => i.text);
+        add('캐해', [...deep, p.layers.surface, ...p.pairs.map(x => x.behavior), ...p.relations.map(r => r.shows), ...p.cast.flatMap(m => [m.surface, m.voice])].filter(Boolean).join('\n'), true);
     }
     return out;
 }

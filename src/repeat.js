@@ -18,7 +18,7 @@ import { maskDialogue } from './bans.js';
 import { collectLore } from './lore.js';
 import { MOVES, showsMove } from './moves.js';
 import { detectLemona, presetBreakerOn } from './preset.js';
-import { cardParts, recordFor, traitRecords, writeRecord } from './traits.js';
+import { CARD_LABEL_EN, cardParts, recordFor, traitRecords, writeRecord } from './traits.js';
 
 // Josa that are also verb endings (보이며, 웃으나, 좋아) are left to the predicate rule
 const PARTICLES = KO_PARTICLES.filter(p => !['이며', '이고', '이나', '나', '야', '아'].includes(p));
@@ -502,7 +502,6 @@ async function cardForAi() {
     const lore = await collectLore(cur.char, { ...getSettings(), lore_budget: 6000 });
     return text || lore.text ? `<character_card>\n${text}\n</character_card>${lore.text ? `\n\n${lore.text}` : ''}\n\n` : '';
 }
-const CARD_LABEL_EN = { 설명: 'Description', 성격: 'Personality', 시나리오: 'Scenario', '첫 인사말': 'First message', '다른 인사말': 'Another greeting', '대사 예시': 'Example dialogue', 캐해: 'Reading notes' };
 
 /** Why the list is not being sent right now, or '' when it is. */
 export function breakerIdle() {

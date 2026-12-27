@@ -812,6 +812,73 @@
     font-size: 12px;
     color: var(--lmc-mute);
 }
+/* v2.7 reading: one line, whether it is used, and what it rests on */
+.lmc-ui .lmc-ditem {
+    padding: 10px 12px;
+    margin: 0 0 10px;
+    background: #fffef7;
+    border: 1.5px solid var(--lmc-line);
+    border-left: 5px solid var(--lmc-lemon);
+    border-radius: 14px;
+}
+.lmc-ui .lmc-ditem.is-off {
+    background: transparent;
+    border-style: dashed;
+    border-left-style: solid;
+    border-left-color: var(--lmc-line);
+}
+.lmc-ui .lmc-ditem-head,
+.lmc-ui .lmc-ditem-foot,
+.lmc-ui .lmc-ditem-redo {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+.lmc-ui .lmc-ditem-head {
+    margin-bottom: 6px;
+}
+.lmc-ui .lmc-ditem-head .lmc-input,
+.lmc-ui .lmc-ditem-gap,
+.lmc-ui .lmc-ditem-redo .lmc-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+}
+.lmc-ui .lmc-ditem-use {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    font-size: 12.5px;
+    color: var(--lmc-ink-2);
+    cursor: pointer;
+}
+/* grows with its text, so a line can be read without scrolling inside the box */
+.lmc-ui .lmc-ditem .lmc-textarea {
+    field-sizing: content;
+    min-height: 58px;
+    max-height: none;
+}
+.lmc-ui .lmc-ditem-foot {
+    align-items: flex-start;
+    margin-top: 6px;
+}
+.lmc-ui .lmc-ditem-foot small {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding-top: 5px;
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--lmc-ink-2);
+    overflow-wrap: anywhere;
+}
+.lmc-ui .lmc-ditem-redo {
+    margin-top: 6px;
+}
+.lmc-ui .lmc-ditem-redo .lmc-btn {
+    flex: 0 0 auto;
+}
 /* a repeat the card may explain: the question and its two answers */
 .lmc-ui .lmc-ask {
     flex-direction: column;

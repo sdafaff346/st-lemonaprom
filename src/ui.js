@@ -8,13 +8,14 @@ import { chatIdentity, clamp, ctx, currentCharacter, defaultSettings, ensureFull
 import { presetModes, refreshInjection } from './inject.js';
 import { syncModelToggles } from './autotoggle.js';
 import { emptyMember, KIND_LABELS, KIND_SHORT, KINDS, MEMBER_FIELDS } from './cast.js';
-import { analyzeChatEvolution, analyzeCurrentCharacter, buildInsightPrompt, deleteChatProfile, deleteProfile, emptyPair, emptyRelation, isLongChatOnCard, LAYER_FIELDS, loadChatProfile, loadProfile, normalizeProfile, saveChatProfile, saveProfile, storyLength } from './insight.js';
-import { readMvuState } from './mvu.js';
+import { analyzeDeep, PARTS, redoItem } from './deep.js';
+import { buildInsightPrompt, deleteChatProfile, deleteProfile, emptyPair, emptyRelation, isLongChatOnCard, isProfileEmpty, LAYER_FIELDS, loadChatProfile, loadProfile, normalizeProfile, saveChatProfile, saveProfile, storyLength } from './insight.js';
+import { mvuActive, readMvuState } from './mvu.js';
 import { applyCharacterToggles, clearTogglesForCharacter, currentModelName, currentPresetName, describeChanges, detectLemona, FLAG_LABELS, healthCheck, inactiveReason, isActive, migrateSet, migrationPlan, MODEL_FAMILIES, MODEL_LABEL, MODEL_NAME, modelFamily, modelTitle, modelToggleIds, moodAvailable, readToggles, REASONING_LEVELS, REASONING_MODEL_DEFAULT, REASONING_RECOMMENDED, reasoningLabel, reasoningPick, reasoningReach, recommendationChanges, saveTogglesForCharacter, selectInGroup, setToggles, staleSet } from './preset.js';
 import { analyzeHabits, breakerIdle, checkTraits, decideRepeat, getHabits, pruneHabits, reviewHabits, reviewRepeats, setHabits } from './repeat.js';
 import { traitRecords, undecide } from './traits.js';
 
-const VERSION = '2.6.0';
+const VERSION = '2.7.0';
 
 // ================================================================ small building blocks
 
@@ -129,6 +130,9 @@ function editorHtml(draft, charName, unsaved, mode = 'card') {
             <textarea class="lmc-input lmc-textarea" rows="2" maxlength="${LIMITS.layer}" data-layer="${f.key}">${esc(draft.layers[f.key])}</textarea>
         </div>`,
     ).join('');
+    // v2.7: the new reading replaces the old boxes; MVU still needs its starting values
+    const deep = !!draft.deep;
+    const mvu = deep && mvuActive();
     const rec = draft.recommend;
     const recChips = recommendSummary(rec);
     const recHtml = rec
@@ -150,7 +154,9 @@ function editorHtml(draft, charName, unsaved, mode = 'card') {
         : '';
     let body = `
         ${changes}
-        <p class="lmc-note-box">라벨 대신 <b>행동 문장</b>으로 적어 주세요. <span class="lmc-strike">공정함</span> → 남이 새치기하면 참지 않고 지적한다</p>
+        <div data-kinds="${deep ? 'single' : ''}" data-deep></div>
+        ${!deep && draft.kind === 'single' ? '<p class="lmc-note-box">예전 방식으로 만든 캐해예요. 그대로 써도 되고, <b>다시 분석</b>을 누르면 새 방식(말투 · 상황별 반응 · 안 할 행동)으로 만들어요.</p>' : ''}
+        <p class="lmc-note-box" data-kinds="${deep ? 'multi sim rpg' : 'single multi sim rpg'}">라벨 대신 <b>행동 문장</b>으로 적어 주세요. <span class="lmc-strike">공정함</span> → 남이 새치기하면 참지 않고 지적한다</p>
         <div class="lmc-kind-row">
             <span class="lmc-kind-label">카드 종류</span>
             <div class="lmc-segs" role="group" aria-label="카드 종류">${KINDS.map(k => `<button type="button" class="lmc-seg${draft.kind === k ? ' is-on' : ''}" aria-pressed="${draft.kind === k}" data-kind="${k}">${esc(KIND_LABELS[k])}</button>`).join('')}</div>
@@ -167,16 +173,16 @@ function editorHtml(draft, charName, unsaved, mode = 'card') {
                 <textarea class="lmc-input lmc-textarea" rows="2" maxlength="${LIMITS.world}" data-world="npc_rule" placeholder="예: 가게 주인도 저마다 걱정거리가 있고, 그게 흥정하는 태도에 묻어난다.">${esc(draft.world.npc_rule)}</textarea>
             </div>
         </section>
-        <section class="lmc-sec" data-kinds="single">
-            <h4><span class="lmc-num" data-auto-num></span>겉과 속</h4>
-            <div class="lmc-layer-grid">${layers}</div>
+        <section class="lmc-sec" data-kinds="${deep && !mvu ? '' : 'single'}">
+            <h4><span class="lmc-num" data-auto-num></span>${deep ? 'MVU 시작값' : '겉과 속'}</h4>
+            <div class="lmc-layer-grid"${deep ? ' style="display:none"' : ''}>${layers}</div>
             <div class="lmc-field">
                 <div class="lmc-field-head"><b>평소 속마음 노출</b><small>MVU 가면 균열의 시작값</small><span class="lmc-count" data-count="base_crack"></span></div>
                 <input type="range" class="lmc-range lmc-range-crack" min="0" max="100" step="5" data-base-crack value="${draft.base_crack}" />
                 <div class="lmc-scale"><span>철저히 감춤</span><span>다 드러남</span></div>
             </div>
         </section>
-        <section class="lmc-sec" data-kinds="single sim rpg">
+        <section class="lmc-sec" data-kinds="${deep && !mvu ? 'sim rpg' : 'single sim rpg'}">
             <h4><span class="lmc-num" data-auto-num></span><span data-pair-title>부딪히는 가치 쌍</span> <small data-pair-count></small></h4>
             <p class="lmc-hint" data-kinds="sim rpg">세계 안에서 서로 당기는 가치나 세력이에요. 기우는 쪽은 지금 형세예요.</p>
             <div data-pairs></div>
@@ -188,7 +194,7 @@ function editorHtml(draft, charName, unsaved, mode = 'card') {
             <div data-cast></div>
             <button type="button" class="lmc-btn lmc-btn-ghost" data-add-member><i class="fa-solid fa-user-plus"></i> 인물 추가</button>
         </section>
-        <section class="lmc-sec" data-kinds="single">
+        <section class="lmc-sec" data-kinds="${deep ? '' : 'single'}">
             <h4><span class="lmc-num" data-auto-num></span>사람에 따라 <small data-rel-count></small></h4>
             <p class="lmc-hint">이 사람 앞에서만 겉이나 속이 다르게 드러나는 방식이에요. 그 사람이 장면에 있을 때만 써요.</p>
             <div data-relations></div>
@@ -292,6 +298,53 @@ function relationHtml(r, i) {
     </div>`;
 }
 
+/** Where a line comes from, in the user's words. */
+function sourceHtml(it) {
+    const quote = it.quote ? ` “${esc(it.quote)}”` : '';
+    if (it.from === 'mine') return `<span class="lmc-tag lmc-tag-ai">직접 정함</span>${quote}`;
+    if (it.from === 'canon') return '<span class="lmc-tag lmc-tag-restrained">원작 지식</span> 카드에는 없어서 확인하지 못했어요.';
+    if (it.from === 'guess') return '<span class="lmc-tag lmc-tag-restrained">추측</span> 카드에서 근거를 찾지 못했어요.';
+    return `<span class="lmc-tag">${esc(it.from === '채팅' ? '채팅' : it.from === '로어북' ? '로어북' : `카드 ${it.from}`)}</span>${quote}`;
+}
+
+function deepItemHtml(it, i) {
+    const part = PARTS.find(p => p.key === it.part);
+    return `
+    <div class="lmc-ditem${it.use ? '' : ' is-off'}" data-ditem="${i}">
+        <div class="lmc-ditem-head">
+            ${part.when ? `<input class="lmc-input" maxlength="40" placeholder="${esc(part.when)}" aria-label="${esc(part.when)}" data-df="when" value="${esc(it.when)}" />` : '<span class="lmc-ditem-gap"></span>'}
+            <label class="lmc-ditem-use"><span>넣기</span><span class="lmc-switch lmc-switch-sm"><input type="checkbox" data-df="use"${it.use ? ' checked' : ''} /><i aria-hidden="true"></i></span></label>
+        </div>
+        <textarea class="lmc-input lmc-textarea" rows="2" maxlength="${part.len}" aria-label="${esc(part.title)}" data-df="text">${esc(it.text)}</textarea>
+        <div class="lmc-ditem-foot">
+            <small data-dsource>${sourceHtml(it)}</small>
+            <button type="button" class="lmc-icon-btn" title="이 칸만 다시 시키기" aria-label="이 칸만 다시 시키기" data-dredo><i class="fa-solid fa-rotate"></i></button>
+            <button type="button" class="lmc-icon-btn" title="삭제" aria-label="삭제" data-ddel><i class="fa-solid fa-trash-can"></i></button>
+        </div>
+        <div class="lmc-ditem-redo" style="display:none">
+            <input class="lmc-input" maxlength="300" placeholder="예: 더 뻔뻔한 애야 (비워도 돼요)" aria-label="어떻게 바꿀지" data-dhint />
+            <button type="button" class="lmc-btn lmc-btn-leaf" data-dredo-go>다시 시키기</button>
+        </div>
+    </div>`;
+}
+
+function deepHtml(items) {
+    const off = items.filter(i => !i.use && i.text).length;
+    const secs = PARTS.map(p => {
+        const mine = items.map((it, i) => [it, i]).filter(([it]) => it.part === p.key);
+        return `
+        <section class="lmc-sec">
+            <h4><span class="lmc-num" data-auto-num></span>${esc(p.title)} <small>${esc(p.help)} · ${mine.length}/${p.max}</small></h4>
+            ${mine.length ? mine.map(([it, i]) => deepItemHtml(it, i)).join('') : '<p class="lmc-empty">비어 있어요.</p>'}
+            ${mine.length < p.max ? `<button type="button" class="lmc-btn lmc-btn-ghost" data-dadd="${p.key}"><i class="fa-solid fa-plus"></i> 직접 추가</button>` : ''}
+        </section>`;
+    }).join('');
+    return `
+        <p class="lmc-note-box">줄마다 근거를 보여 드려요. 카드에서 못 찾은 줄은 꺼 뒀으니, 맞는 말이면 <b>넣기</b>를 켜 주세요. 근거 문장은 AI에게 보내지 않아요.</p>
+        ${off ? `<div class="lmc-btn-row"><button type="button" class="lmc-btn lmc-btn-ghost" data-dall><i class="fa-solid fa-check-double"></i> 꺼진 ${off}줄 모두 넣기</button></div>` : ''}
+        ${secs}`;
+}
+
 function changeHtml(text, i) {
     return `
     <div class="lmc-change" data-change="${i}">
@@ -303,7 +356,7 @@ function changeHtml(text, i) {
 function bindEditor(root, draft, mode = 'card') {
     const q = sel => root.querySelector(sel);
     const KIND_HINT = {
-        single: '한 사람인 카드예요. 겉과 속, 가치 쌍, 사람에 따라를 써요.',
+        single: draft.deep ? '한 사람인 카드예요. 핵심, 말투, 상황별 반응, 안 할 행동을 써요.' : '한 사람인 카드예요. 겉과 속, 가치 쌍, 사람에 따라를 써요.',
         multi: '여러 인물이 같이 나오는 카드예요. 인물마다 원하는 것과 말투를 다르게 잡아요.',
         sim: '세계와 그 안의 사람들을 다루는 카드예요. 세계의 규칙, 긴장, 자주 나오는 인물을 써요.',
         rpg: '게임처럼 굴러가는 카드예요. 세계의 규칙, 세력 간 긴장, 주요 NPC를 써요.',
@@ -320,11 +373,7 @@ function bindEditor(root, draft, mode = 'card') {
         q('[data-kind-hint]').textContent = KIND_HINT[draft.kind];
         q('[data-pair-title]').textContent = draft.kind === 'single' ? '부딪히는 가치 쌍' : '세계의 긴장';
         q('[data-cast-title]').textContent = draft.kind === 'multi' ? '등장인물' : '주요 인물 (NPC)';
-        let n = 0;
-        root.querySelectorAll('section.lmc-sec').forEach(sec => {
-            const num = sec.querySelector('[data-auto-num]');
-            if (num && sec.style.display !== 'none') num.textContent = String(++n);
-        });
+        renumber();
     };
     const updatePreview = () => {
         const pre = q('[data-preview]');
@@ -413,9 +462,52 @@ function bindEditor(root, draft, mode = 'card') {
         updateCounts();
         updatePreview();
     };
+    const renumber = () => {
+        let n = 0;
+        root.querySelectorAll('section.lmc-sec').forEach(sec => {
+            const num = sec.querySelector('[data-auto-num]');
+            if (num && sec.style.display !== 'none' && !sec.closest('[data-kinds][style*="none"]')) num.textContent = String(++n);
+        });
+    };
+    const renderDeep = () => {
+        if (!draft.deep) return;
+        q('[data-deep]').innerHTML = deepHtml(draft.deep.items);
+        renumber();
+        updatePreview();
+    };
+    const itemAt = el => Number(el.closest('[data-ditem]').dataset.ditem);
+    const redo = async (btn, index) => {
+        const hint = btn.parentElement.querySelector('[data-dhint]').value;
+        const item = draft.deep.items[index];
+        btn.disabled = true;
+        btn.textContent = '쓰는 중…';
+        const next = await guarded('redo', () => redoItem(draft.deep.items, index, hint, { chat: mode === 'chat' }));
+        // The list can change while the answer is on its way
+        const at = draft.deep.items.indexOf(item);
+        if (next && at !== -1) {
+            draft.deep.items[at] = next;
+            renderDeep();
+        } else {
+            btn.disabled = false;
+            btn.textContent = '다시 시키기';
+        }
+    };
     root.addEventListener('input', e => {
         const t = e.target;
-        if (t.dataset.layer) draft.layers[t.dataset.layer] = t.value;
+        if (t.dataset.df) {
+            const it = draft.deep.items[itemAt(t)];
+            const row = t.closest('[data-ditem]');
+            if (t.dataset.df === 'use') it.use = t.checked;
+            else {
+                it[t.dataset.df] = t.value;
+                // Rewritten by hand: it is the user's line now, and they mean it to be used
+                if (it.from !== 'mine') Object.assign(it, { from: 'mine', use: true });
+                row.querySelector('[data-df="use"]').checked = it.use;
+                row.querySelector('[data-dsource]').innerHTML = sourceHtml(it);
+            }
+            row.classList.toggle('is-off', !it.use);
+        } else if ('dhint' in t.dataset) return;
+        else if (t.dataset.layer) draft.layers[t.dataset.layer] = t.value;
         else if ('cf' in t.dataset) draft.changes[Number(t.closest('[data-change]').dataset.change)] = t.value;
         else if (t.dataset.world) draft.world[t.dataset.world] = t.value;
         else if (t.dataset.mf || t.dataset.mp) {
@@ -439,8 +531,30 @@ function bindEditor(root, draft, mode = 'card') {
         updateCounts();
     });
     root.addEventListener('change', updatePreview);
+    root.addEventListener('keydown', e => {
+        // Enter would press the popup's save button
+        if (e.key !== 'Enter' || !('dhint' in e.target.dataset)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.target.parentElement.querySelector('[data-dredo-go]').click();
+    });
     root.addEventListener('click', async e => {
-        if (e.target.closest('[data-add-pair]')) {
+        if (e.target.closest('[data-dadd]')) {
+            draft.deep.items.push({ part: e.target.closest('[data-dadd]').dataset.dadd, when: '', text: '', from: 'mine', quote: '', use: true });
+            renderDeep();
+        } else if (e.target.closest('[data-dall]')) {
+            for (const it of draft.deep.items) it.use = true;
+            renderDeep();
+        } else if (e.target.closest('[data-ddel]')) {
+            draft.deep.items.splice(itemAt(e.target), 1);
+            renderDeep();
+        } else if (e.target.closest('[data-dredo-go]')) {
+            await redo(e.target.closest('[data-dredo-go]'), itemAt(e.target));
+        } else if (e.target.closest('[data-dredo]')) {
+            const box = e.target.closest('[data-ditem]').querySelector('.lmc-ditem-redo');
+            box.style.display = box.style.display === 'none' ? '' : 'none';
+            if (!box.style.display) box.querySelector('input').focus();
+        } else if (e.target.closest('[data-add-pair]')) {
             if (draft.pairs.length < LIMITS.max_pairs) draft.pairs.push(emptyPair());
             renderPairs();
         } else if (e.target.closest('[data-del-pair]')) {
@@ -479,6 +593,7 @@ function bindEditor(root, draft, mode = 'card') {
     renderRelations();
     renderChanges();
     renderCast();
+    renderDeep();
     applyKind();
     updateRecDiff();
 }
@@ -503,49 +618,61 @@ function requireActive() {
     return false;
 }
 
-/** @param {{ kind?: string }} [opts] kind: analyse as this card kind instead of letting the model decide */
-export async function runAnalysis({ kind = null } = {}) {
+/** One notice that follows the analysis from step to step. */
+function stepToast(name) {
+    let pending = null;
+    const clear = () => pending && toastr.clear(pending);
+    return {
+        clear,
+        show: text => {
+            clear();
+            pending = toast('info', `${name}: ${text}`, '레모나', { timeOut: 0, extendedTimeOut: 0 });
+        },
+    };
+}
+
+/**
+ * @param {{ kind?: string, prev?: any }} [opts] kind: analyse as this card kind instead of letting the model decide.
+ *   prev: the reading on screen, whose hand-written lines are kept (the saved one by default)
+ */
+export async function runAnalysis({ kind = null, prev = null } = {}) {
     if (!requireActive()) return;
     const cur = requireCharacter();
     if (!cur) return;
     if (!requireInsight()) return;
     const where = chatIdentity();
     const result = await guarded('analyze', async () => {
-        let pending = toast('info', `${cur.char.name} 카드를 분석하는 중…`, '레모나', { timeOut: 0, extendedTimeOut: 0 });
+        const steps = stepToast(cur.char.name);
         try {
-            return await analyzeCurrentCharacter({
-                kind,
-                onLore: lore => {
-                    if (!lore.used) return;
-                    toastr.clear(pending);
-                    pending = toast('info', `${cur.char.name} 카드와 로어북 ${lore.used}개 항목을 분석하는 중…`, '레모나', { timeOut: 0, extendedTimeOut: 0 });
-                },
-            });
+            return await analyzeDeep({ kind, prev: prev ?? loadProfile(), onStep: steps.show });
         } finally {
-            toastr.clear(pending);
+            steps.clear();
         }
     });
     if (result && movedAway(where)) return;
     if (result) {
-        const what = `${KIND_LABELS[result.kind]}${result.cast.length ? ` · 인물 ${result.cast.length}명` : ''}${result.lore?.used ? ` · 로어북 ${result.lore.used}개 항목` : ''}`;
+        const sure = result.deep?.items.filter(i => i.use).length ?? 0;
+        const what = `${KIND_LABELS[result.kind]}${result.deep ? ` · 근거 있는 줄 ${sure}개, 추측 ${result.deep.items.length - sure}개` : ''}${result.cast.length ? ` · 인물 ${result.cast.length}명` : ''}${result.lore?.used ? ` · 로어북 ${result.lore.used}개 항목` : ''}`;
         toast('success', `분석 완료 (${what}). 내용을 확인하고 저장해 주세요.`);
         await openEditor(result, true);
     }
 }
 
 /** Re-reads the character through this chat and opens the result as this chat's version. */
-export async function runChatAnalysis() {
+export async function runChatAnalysis({ prev = null } = {}) {
     if (!requireActive()) return;
     const cur = requireCharacter();
     if (!cur) return;
     if (!requireInsight()) return;
     const where = chatIdentity();
     const result = await guarded('analyze', async () => {
-        const pending = toast('info', `${cur.char.name}의 지금 모습을 채팅에서 읽는 중…`, '레모나', { timeOut: 0, extendedTimeOut: 0 });
+        const steps = stepToast(cur.char.name);
+        steps.show('지금 모습을 채팅에서 읽는 중…');
         try {
-            return await analyzeChatEvolution();
+            prev ??= loadChatProfile() ?? loadProfile();
+            return await analyzeDeep({ chat: true, kind: prev?.kind ?? null, prev, onStep: steps.show });
         } finally {
-            toastr.clear(pending);
+            steps.clear();
         }
     });
     if (result && movedAway(where)) return;
@@ -574,6 +701,8 @@ export async function openEditor(initial = null, unsaved = false, mode = null) {
     mode ??= chatSaved ? 'chat' : 'card';
     const base = initial ?? (mode === 'chat' ? chatSaved : loadProfile()) ?? normalizeProfile({});
     const draft = {
+        // An empty editor starts in the new shape; a reading saved before v2.7 keeps its own boxes
+        deep: base.deep ? { items: base.deep.items.map(i => ({ ...i })) } : isProfileEmpty(base) ? { items: [] } : null,
         layers: { ...base.layers },
         pairs: base.pairs.map(p => ({ ...p })),
         relations: (base.relations ?? []).map(r => ({ ...r })),
@@ -606,12 +735,16 @@ export async function openEditor(initial = null, unsaved = false, mode = null) {
             p.content.addEventListener('input', () => (dirty = true));
             // Kind chips, add and delete buttons change the draft without an input event
             p.content.addEventListener('click', e => {
-                if (e.target.closest('[data-kind], [data-add-pair], [data-del-pair], [data-add-rel], [data-del-rel], [data-add-member], [data-del-member], [data-add-change], [data-del-change]')) dirty = true;
+                if (e.target.closest('[data-dadd], [data-dall], [data-ddel], [data-dredo-go], [data-kind], [data-add-pair], [data-del-pair], [data-add-rel], [data-del-rel], [data-add-member], [data-del-member], [data-add-change], [data-del-change]')) dirty = true;
             });
         },
         onClosing: async p => {
             if (p.result === POPUP_RESULT.AFFIRMATIVE) {
                 if (draft.pairs.some(x => (x.a || x.b) && !(x.a && x.b))) toast('warning', 'A와 B를 둘 다 적지 않은 가치 쌍은 저장되지 않아요.');
+                if (draft.kind === 'single' && draft.deep?.items.length) {
+                    if (draft.deep.items.some(x => PARTS.find(p => p.key === x.part).when && x.text.trim() && !x.when.trim())) toast('warning', '상황이나 이름을 안 적은 줄은 저장되지 않아요.');
+                    if (!draft.deep.items.some(x => x.use && x.text.trim())) toast('warning', '「넣기」를 켠 줄이 없어서, 저장해도 프롬에는 캐해가 안 들어가요.');
+                }
                 if (draft.relations.some(x => (x.who || x.shows) && !(x.who && x.shows))) toast('warning', '이름과 내용을 둘 다 적지 않은 사람은 저장되지 않아요.');
                 return true;
             }
@@ -645,7 +778,8 @@ export async function openEditor(initial = null, unsaved = false, mode = null) {
             toast('info', '카드 버전을 삭제했어요.');
         }
     } else if (result === RE_ANALYZE) {
-        await (mode === 'chat' ? runChatAnalysis() : runAnalysis({ kind: draft.kind }));
+        const prev = normalizeProfile(draft);
+        await (mode === 'chat' ? runChatAnalysis({ prev }) : runAnalysis({ kind: draft.kind, prev }));
     } else if (result === SWITCH) {
         await openEditor(null, false, mode === 'chat' ? 'card' : 'chat');
     }
@@ -936,7 +1070,7 @@ function settingsHtml() {
     const insight = card(
         '🧠',
         '캐릭터 해석',
-        '겉과 속 · 가치 · 다인 · 시뮬 · RPG',
+        '말투 · 상황별 반응 · 다인 · 시뮬 · RPG',
         `${switchRow('lmc_insight_module', '캐해 기능 쓰기', '끄면 분석도, 캐해 넣기도, MVU 추적도 안 해요')}
         <p id="lmc_insight_off" class="lmc-off-note" style="display:none">캐해 기능이 꺼져 있어요. 프롬프트에 캐해를 넣지 않고 분석 버튼도 숨겨요. 저장해 둔 캐해는 지우지 않아요.</p>
         <div id="lmc_insight_body">
@@ -946,6 +1080,7 @@ function settingsHtml() {
             <button type="button" id="lmc_edit" class="lmc-btn lmc-btn-ghost"><i class="fa-solid fa-pen-to-square"></i> 편집 열기</button>
         </div>
         <p id="lmc_long_hint" class="lmc-long-hint" style="display:none"></p>
+        ${selectRow('lmc_passes', '분석 방식', '<option value="deep">제대로 (API 3번)</option><option value="quick">빠르게 (API 1번)</option>', '한 사람인 카드에만')}
         ${switchRow('lmc_insight_enabled', '답변 생성 때 넣기', '레모나에선 「👤 현실적·캐해」 바로 뒤')}
         ${switchRow('lmc_insight_think', '추론에 캐해 확인 줄', '기본 꺼짐. v8.0 추론이 이미 캐릭터를 짚어요')}
         ${switchRow('lmc_think_carbon_off', 'Carbon에선 확인 줄 빼기', '🔶 Carbon 호환은 짧게 생각하라고 해요')}
@@ -1211,6 +1346,7 @@ function bindSettings() {
     num('#lmc_mvu_delta', 'mvu_max_delta', 1, 50);
     num('#lmc_api_tokens', 'api_max_tokens', 0, 16000);
     sel('#lmc_lang', 'output_language');
+    sel('#lmc_passes', 'insight_passes');
     fillProfiles();
     sel('#lmc_api_profile', 'api_profile');
     $('#lmc_settings .inline-drawer-toggle').on('click', () => {

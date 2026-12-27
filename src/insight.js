@@ -3,6 +3,7 @@
 import { sideGenerate } from './api.js';
 import { cleanText, ctx, currentCharacter, ensureFullCharacter, extractJson, getMeta, getSettings, isReadableMessage, LIMITS, maskNonStory, readCharData, safeSub, saveMeta, sideMaxTokens, speakingCharacter, toPercent, writeCharData, wroteBy } from './core.js';
 import { buildCastPrompt, CAST_THINK_LINE, isCastKind, KIND_LABELS, normalizeCast, normalizeKind, normalizeWorld } from './cast.js';
+import { deepLines, normalizeDeep } from './deep.js';
 import { collectLore } from './lore.js';
 import { presetLanguage } from './preset.js';
 
@@ -90,6 +91,7 @@ export function normalizeProfile(raw) {
     const kind = normalizeKind(src.kind);
     return {
         kind,
+        deep: kind === 'single' ? normalizeDeep(src.deep) : null, // v2.7; null on readings saved before it
         cast: kind === 'single' ? [] : normalizeCast(src.cast).filter(m => !isUserName(m.name)),
         world: normalizeWorld(kind === 'sim' || kind === 'rpg' ? src.world : null),
         layers,
@@ -105,7 +107,7 @@ export function normalizeProfile(raw) {
 }
 
 export function isProfileEmpty(profile) {
-    return !profile || (LAYER_FIELDS.every(f => !profile.layers[f.key]) && profile.pairs.length === 0 && (profile.relations?.length ?? 0) === 0 && (profile.changes?.length ?? 0) === 0
+    return !profile || (!profile.deep && LAYER_FIELDS.every(f => !profile.layers[f.key]) && profile.pairs.length === 0 && (profile.relations?.length ?? 0) === 0 && (profile.changes?.length ?? 0) === 0
         && (profile.cast?.length ?? 0) === 0 && !profile.world?.stance && !profile.world?.npc_rule);
 }
 
@@ -191,7 +193,7 @@ const LANGUAGE_LINE = {
 };
 
 /** The one line telling the analyst which language to answer in. */
-function languageLine(settings) {
+export function languageLine(settings) {
     if (settings.output_language === 'preset') {
         const lang = presetLanguage();
         if (lang) return `Write every string value in ${lang}, the language this story is narrated in. Keep JSON keys and enum values in English exactly as specified.`;
@@ -232,6 +234,19 @@ function kindSection(forcedKind) {
     return lines.join('\n');
 }
 
+/** Which preset switches fit the card. Shared with the three-step reading (deep.js). */
+export const RECOMMEND_SPEC = [
+    'recommend — which writing-preset switches fit this card:',
+    '   - bot_type: "original" (the card\'s own original character), "motif" (inspired by an existing work but not that canon), "korean" / "japanese" (anime, manga, or game) / "chinese" (wuxia, xianxia, Three Kingdoms) / "western" (a fan-work character from an existing Korean / Japanese anime-manga / Chinese / Western work).',
+    '   - canon: the name of the original work for a fan-work character, otherwise "".',
+    '   - mood: "none", "slow" (slow-burn flirting), "comedy" (everyday comedy), "tense" (thriller tension) or "work" (case- or job-driven); "none" unless the card clearly sets one.',
+    '   - harsh: true if being rude, cruel, selfish or contemptuous is core to them. gentle: true if gentle, courteous kindness is core to them. Never both.',
+    '   - romcom: true if the card sets up a romantic-comedy dynamic. angst: true if the card is built on sorrow, loss or tragedy.',
+    '   - multi_cast: true if the card plays several characters at once. foreign_speaker: true if the character cannot speak the narration language well.',
+    '   - reason: one short sentence explaining the picks.',
+].join('\n');
+export const RECOMMEND_SHAPE = '{"bot_type":"original","canon":"","mood":"none","harsh":false,"gentle":false,"romcom":false,"angst":false,"multi_cast":false,"foreign_speaker":false,"reason":"..."}';
+
 function analysisSystemPrompt(settings, forcedKind = null) {
     return [
         "You are a character analyst for interactive fiction. Read the character card (and its lorebook, when one is given) and extract the inner logic of the people in it so another writer can keep them consistent yet multi-faceted in situations the card never mentions.",
@@ -263,14 +278,7 @@ function analysisSystemPrompt(settings, forcedKind = null) {
         '   - shows: how the surface or the inner layer behaves differently around this person, as behaviour (e.g. "drops the formal speech only with her; the old fear shows as overprotectiveness").',
         '   Leave the array empty when the card and lorebook name nobody like that.',
         '4. base_crack: integer 0-100, how much of the inner layer normally leaks through the surface at the start of a story (0 = perfectly masked, 100 = wears their heart on their sleeve).',
-        '5. recommend — which writing-preset switches fit this card:',
-        '   - bot_type: "original" (the card\'s own original character), "motif" (inspired by an existing work but not that canon), "korean" / "japanese" (anime, manga, or game) / "chinese" (wuxia, xianxia, Three Kingdoms) / "western" (a fan-work character from an existing Korean / Japanese anime-manga / Chinese / Western work).',
-        '   - canon: the name of the original work for a fan-work character, otherwise "".',
-        '   - mood: "none", "slow" (slow-burn flirting), "comedy" (everyday comedy), "tense" (thriller tension) or "work" (case- or job-driven); "none" unless the card clearly sets one.',
-        '   - harsh: true if being rude, cruel, selfish or contemptuous is core to them. gentle: true if gentle, courteous kindness is core to them. Never both.',
-        '   - romcom: true if the card sets up a romantic-comedy dynamic. angst: true if the card is built on sorrow, loss or tragedy.',
-        '   - multi_cast: true if the card plays several characters at once. foreign_speaker: true if the character cannot speak the narration language well.',
-        '   - reason: one short sentence explaining the picks.',
+        `5. ${RECOMMEND_SPEC}`,
         '',
         `Length limits: each layers field under ${LIMITS.layer} characters; a and b under ${LIMITS.side} characters; behavior and cost under ${LIMITS.pair_text} characters; who under ${LIMITS.who} and shows under ${LIMITS.relation} characters.`,
         languageLine(settings),
@@ -318,7 +326,7 @@ export async function analyzeCurrentCharacter({ onLore, kind = null } = {}) {
     return profile;
 }
 
-function readingText(p) {
+export function readingText(p) {
     const lines = [`kind: ${p.kind ?? 'single'}`];
     if (p.world?.stance) lines.push(`world stance: ${p.world.stance}`);
     if (p.world?.npc_rule) lines.push(`world npc_rule: ${p.world.npc_rule}`);
@@ -334,7 +342,7 @@ function readingText(p) {
 }
 
 /** Most recent story messages, newest kept, within `budget` characters. */
-function storyExcerpt(budget) {
+export function storyExcerpt(budget) {
     const c = ctx();
     const msgs = (c.chat ?? []).filter(isReadableMessage);
     const picked = [];
@@ -449,7 +457,7 @@ export function buildInsightPrompt(profile, mvuState, { source = 'card', soft = 
     ];
     const changes = profile.changes ?? [];
     if (changes.length) out.push('Changed in this story:', ...changes.map(t => `- ${t}`));
-    const lines = [
+    const lines = profile.deep ? deepLines(profile.deep, { soft }) : [
         l.desire && `- Wants: ${l.desire}`,
         !soft && l.surface && `- Shows others: ${l.surface}`,
         // 📺 2차봇 (v8.4.3): a pretext is used only if canon shows them making excuses; the preset decides that, not this note
@@ -457,11 +465,14 @@ export function buildInsightPrompt(profile, mvuState, { source = 'card', soft = 
         !carbon && l.fear && `- Underneath, rarely touched: ${l.fear}`,
     ].filter(Boolean);
     if (mvuState && lines.length) lines.push(`- Mask right now: ${crackBand(mvuState.가면균열)}.`);
-    profile.pairs.forEach((p, i) => {
+    // The new reading carries its tensions in its own lines; the pairs are there for MVU to move
+    if (!profile.deep || mvuState) profile.pairs.forEach((p, i) => {
         const lean = mvuState?.기울기[i] ?? p.lean;
         lines.push(`- Pulled between "${p.a}" and "${p.b}": ${leanText(p.a, p.b, lean)}.${p.behavior && !soft ? ` When it bites: ${p.behavior}` : ''}`);
     });
     if (!soft) for (const r of profile.relations ?? []) lines.push(`- With ${r.who}: ${r.shows}`);
+    // Every line unticked: a heading with nothing under it is only noise
+    if (!lines.length && !changes.length) return '';
     out.push(...lines, '</character_insight>');
     return out.join('\n');
 }

@@ -139,7 +139,7 @@ export function onPromptReady(eventData) {
     if (profile && !inserted) {
         const block = { role: 'system', content: safeSub(buildInsightPrompt(profile, mvuFor(profile), ins.opts)) };
         let placed = false;
-        for (const anchor of ANCHORS) {
+        for (const anchor of block.content ? ANCHORS : []) {
             const idx = chat.findIndex(m => isText(m) && m.content.includes(anchor));
             if (idx !== -1) {
                 chat.splice(idx + 1, 0, block);
@@ -147,7 +147,7 @@ export function onPromptReady(eventData) {
                 break;
             }
         }
-        if (!placed && thinkIdx !== -1) chat.splice(thinkIdx, 0, block);
+        if (!placed && block.content && thinkIdx !== -1) chat.splice(thinkIdx, 0, block);
     }
 
     const thinkAt = chat.findIndex(m => isText(m) && m.content.includes('<thinkingProcess>'));
